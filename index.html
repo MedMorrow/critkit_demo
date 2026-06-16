@@ -1,0 +1,2575 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>CritKit — Clinical Handover PWA Template</title>
+    <meta name="description" content="CritKit — an offline-first clinical handover PWA template (IMIST-AMBO / CABCDE / critical-care flowsheet) with PDF export and print.">
+    <meta name="theme-color" content="#0f172a">
+    
+    <!-- PWA Manifest & icon -->
+    <link rel="manifest" href="./manifest.json">
+    <link rel="icon" href="./icon.svg" type="image/svg+xml">
+    
+    <!-- Self-hosted assets: offline-first, no third-party calls. See vendor/CREDITS.md -->
+    <!-- Tailwind CSS (pre-generated from the markup; no build step for the buyer) -->
+    <link rel="stylesheet" href="./vendor/tailwind.min.css">
+    <!-- Inter font (self-hosted, SIL OFL 1.1) -->
+    <link rel="stylesheet" href="./vendor/inter/inter.css">
+    <!-- Font Awesome Free (self-hosted, solid only) -->
+    <link rel="stylesheet" href="./vendor/fontawesome/css/fontawesome.min.css">
+    <link rel="stylesheet" href="./vendor/fontawesome/css/solid.min.css">
+    <!-- Chart.js (self-hosted) -->
+    <script src="./vendor/chart.umd.min.js"></script>
+    <!-- html2pdf — jsPDF + html2canvas (self-hosted) for client-side PDF export -->
+    <script src="./vendor/html2pdf.bundle.min.js"></script>
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #cbd5e1; -webkit-tap-highlight-color: transparent; }
+        
+        .tab-content { display: none; opacity: 0; transition: opacity 0.3s ease; }
+        .tab-content.active { display: block; opacity: 1; }
+        
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #94a3b8; border-radius: 4px; }
+
+        .input-group label { display: block; font-size: 0.75rem; font-weight: 700; color: #475569; text-transform: uppercase; margin-bottom: 0.5rem; letter-spacing: 0.025em; }
+        
+        /* Large Touch Targets for Gloved Hands (Fitts's Law) */
+        .touch-btn {
+            display: inline-flex; align-items: center; justify-content: center;
+            min-height: 44px; min-width: 44px; padding: 0.5rem 1rem;
+            background-color: #f1f5f9; border: 2px solid #cbd5e1; border-radius: 0.5rem;
+            font-weight: 600; font-size: 0.9rem; color: #475569; cursor: pointer;
+            transition: all 0.15s ease; user-select: none; text-align: center;
+        }
+        .touch-btn.active { background-color: #3b82f6; border-color: #2563eb; color: white; box-shadow: 0 4px 6px -1px rgba(59, 130, 246, 0.3); }
+        .touch-btn.critical.active { background-color: #ef4444; border-color: #dc2626; color: white; box-shadow: 0 4px 6px -1px rgba(239, 68, 68, 0.3); }
+
+        /* Dense Form Inputs (Tab 3) */
+        .dense-input {
+            width: 100%; border: 1px solid #cbd5e1; border-radius: 0.375rem; padding: 0.375rem 0.5rem; font-size: 0.875rem; background-color: #fff; min-height: 36px;
+        }
+        .dense-input:focus { outline: none; border-color: #3b82f6; box-shadow: 0 0 0 1px #3b82f6; }
+        .dense-label { font-size: 0.7rem; font-weight: 600; color: #64748b; text-transform: uppercase; margin-bottom: 0.125rem; display: block; }
+        
+        /* Steppers */
+        .stepper-container { display: flex; align-items: center; background: #f8fafc; border: 2px solid #cbd5e1; border-radius: 0.5rem; overflow: hidden; width: 100%; }
+        .stepper-btn { min-height: 44px; min-width: 44px; background: #e2e8f0; font-size: 1.25rem; font-weight: bold; color: #334155; display: flex; align-items: center; justify-content: center; cursor: pointer; user-select: none; }
+        .stepper-btn:active { background: #cbd5e1; }
+        .stepper-val { flex: 1; text-align: center; font-weight: bold; font-size: 1.1rem; min-width: 40px; background: transparent; border: none; outline: none; }
+
+        /* Text Inputs Standard */
+        input[type="text"], input[type="number"], input[type="time"], textarea { 
+            width: 100%; border: 2px solid #cbd5e1; border-radius: 0.5rem; padding: 0.75rem; font-size: 1rem; background-color: #f8fafc; min-height: 44px; 
+        }
+        .dense-input[type="text"], .dense-input[type="number"], select.dense-input { min-height: 36px; padding: 0.375rem 0.5rem; border-width: 1px; }
+        input:focus, textarea:focus, select:focus { outline: none; border-color: #3b82f6; }
+
+        /* Body Map SVG */
+        .body-part { fill: #e2e8f0; stroke: #94a3b8; stroke-width: 2; cursor: pointer; transition: all 0.2s; }
+        .body-part:hover { fill: #bae6fd; stroke: #0284c7; }
+        .body-part.injured { fill: #fca5a5; stroke: #dc2626; animation: pulse 2s infinite; }
+        @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.7; } 100% { opacity: 1; } }
+
+        /* Dashboard specific */
+        .dash-card { background-color: #1e293b; border: 1px solid #334155; border-radius: 0.5rem; padding: 1rem; }
+
+        /* ===== CritKit: Print / PDF summary sheet ===== */
+        #print-view { display: none; }
+        .ck-sheet { font-family: 'Inter', sans-serif; color: #0f172a; background: #fff; padding: 22px 26px; max-width: 900px; margin: 0 auto; font-size: 12px; line-height: 1.45; }
+        .ck-sheet * { box-sizing: border-box; }
+        .ck-head { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #0f172a; padding-bottom: 8px; margin-bottom: 14px; }
+        .ck-head h1 { font-size: 20px; font-weight: 700; margin: 0; letter-spacing: .02em; }
+        .ck-sub { font-size: 11px; color: #475569; margin-top: 2px; }
+        .ck-badge { font-size: 11px; font-weight: 700; border: 1px solid #0f172a; border-radius: 6px; padding: 3px 8px; white-space: nowrap; }
+        .ck-sec { margin-bottom: 12px; page-break-inside: avoid; }
+        .ck-sec h2 { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: #fff; background: #0f172a; padding: 4px 8px; border-radius: 4px; margin: 0 0 6px; }
+        .ck-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px 18px; }
+        .ck-row { border-bottom: 1px solid #e2e8f0; padding: 2px 0; display: flex; gap: 6px; }
+        .ck-row .ck-k { font-weight: 700; color: #334155; min-width: 120px; }
+        .ck-row .ck-v { color: #0f172a; }
+        table.ck-vitals { width: 100%; border-collapse: collapse; margin-top: 4px; }
+        table.ck-vitals th, table.ck-vitals td { border: 1px solid #cbd5e1; padding: 3px 6px; font-size: 11px; text-align: center; }
+        table.ck-vitals th { background: #f1f5f9; }
+        .ck-foot { margin-top: 14px; border-top: 1px solid #e2e8f0; padding-top: 8px; font-size: 9.5px; color: #64748b; }
+        @media print {
+            html, body { height: auto !important; overflow: visible !important; background: #fff !important; }
+            body * { visibility: hidden; }
+            #print-view, #print-view * { visibility: visible; }
+            #print-view { display: block; position: absolute; left: 0; top: 0; width: 100%; }
+            @page { margin: 12mm; }
+        }
+    </style>
+</head>
+<body class="h-screen flex flex-col overflow-hidden">
+
+    <!-- Header (Gradient and Custom Logo) -->
+    <header class="bg-gradient-to-l from-slate-900 via-slate-700 to-slate-200 shadow-lg z-20 shrink-0">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+            <div class="flex items-center gap-4">
+                <svg viewBox="0 0 48 48" class="h-10 w-10 drop-shadow-md shrink-0" aria-hidden="true">
+                    <rect x="1" y="1" width="46" height="46" rx="11" fill="#0f172a" stroke="#3b82f6" stroke-width="2"/>
+                    <path d="M20 10 H28 V18 H36 V26 H28 V34 H20 V26 H12 V18 H20 Z" fill="#ef4444"/>
+                    <path d="M7 40 H16 L19 34 L23 43 L26 40 H41" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                <div>
+                    <h1 class="font-bold text-xl leading-tight tracking-wide text-slate-900 drop-shadow-sm whitespace-nowrap"><span id="brand-name">CritKit</span> <span id="brand-badge" class="hidden sm:inline-block text-blue-800 text-sm ml-2 px-2 py-0.5 border border-blue-800 rounded-full bg-white/30 backdrop-blur-sm whitespace-nowrap">Clinical Handover</span></h1>
+                </div>
+            </div>
+            <div class="flex items-center gap-3">
+                <div id="sync-status" class="text-xs font-bold px-2 py-1 rounded bg-green-900 text-green-300 border border-green-700 hidden sm:flex items-center gap-1">
+                    <i class="fa-solid fa-cloud-arrow-up"></i> Data Saved
+                </div>
+                
+                <!-- Undo Button -->
+                <button id="btn-undo" onclick="undoAction()" class="text-emerald-400 hover:text-emerald-300 transition hidden bg-slate-800 p-2 rounded border border-emerald-800" title="Undo Last Wipe/Load">
+                    <i class="fa-solid fa-rotate-left"></i> <span class="text-xs ml-1 font-bold">Undo</span>
+                </button>
+
+                <button onclick="clearData()" class="text-slate-400 hover:text-red-400 transition px-2" title="Clear Local Data">
+                    <i class="fa-solid fa-trash-can"></i>
+                </button>
+                
+                <!-- Dropdown Menu Container -->
+                <div class="relative">
+                    <button id="menu-trigger" onclick="toggleMenu()" class="text-slate-400 hover:text-white transition px-2" title="Menu">
+                        <i class="fa-solid fa-ellipsis-vertical text-xl"></i>
+                    </button>
+                    <!-- Dropdown Content -->
+                    <div id="more-menu" class="absolute right-0 mt-3 w-56 bg-white rounded-md shadow-2xl hidden border border-slate-200 z-50 overflow-hidden divide-y divide-slate-100">
+                        <button onclick="loadSampleCase(); toggleMenu();" class="w-full text-left block px-4 py-3 text-sm text-slate-700 hover:bg-blue-50 hover:text-blue-700 font-semibold transition">
+                            <i class="fa-solid fa-file-import mr-2 text-blue-500"></i> Load Sample Case
+                        </button>
+                        <button onclick="exportToPDF(); toggleMenu();" class="w-full text-left block px-4 py-3 text-sm text-slate-700 hover:bg-blue-50 hover:text-blue-700 font-semibold transition">
+                            <i class="fa-solid fa-file-pdf mr-2 text-rose-500"></i> Export to PDF
+                        </button>
+                        <button onclick="printHandover(); toggleMenu();" class="w-full text-left block px-4 py-3 text-sm text-slate-700 hover:bg-blue-50 hover:text-blue-700 font-semibold transition">
+                            <i class="fa-solid fa-print mr-2 text-slate-500"></i> Print Handover
+                        </button>
+                        <button onclick="enterDemoMode(); toggleMenu();" class="w-full text-left block px-4 py-3 text-sm text-slate-700 hover:bg-blue-50 hover:text-blue-700 font-semibold transition">
+                            <i class="fa-solid fa-flask mr-2 text-emerald-500"></i> Load Demo Mode
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Tab Navigation -->
+        <nav class="flex overflow-x-auto bg-slate-800 scrollbar-hide">
+            <button class="tab-btn active px-6 py-3 text-sm font-bold text-white border-b-4 border-blue-500 hover:bg-slate-700 transition whitespace-nowrap" data-target="tab-imist">
+                1. IMIST-AMBO
+            </button>
+            <button class="tab-btn px-6 py-3 text-sm font-bold text-slate-400 border-b-4 border-transparent hover:text-white hover:bg-slate-700 transition whitespace-nowrap" data-target="tab-primary">
+                2. Primary Survey
+            </button>
+            <button class="tab-btn px-6 py-3 text-sm font-bold text-slate-400 border-b-4 border-transparent hover:text-white hover:bg-slate-700 transition whitespace-nowrap" data-target="tab-critical">
+                3. Critical Care
+            </button>
+            <button class="tab-btn px-6 py-3 text-sm font-bold text-orange-400 border-b-4 border-transparent hover:text-orange-300 hover:bg-slate-700 transition ml-auto whitespace-nowrap" data-target="tab-dashboard">
+                <i class="fa-solid fa-desktop mr-1"></i> Dashboard
+            </button>
+        </nav>
+    </header>
+
+    <!-- CritKit: demo-mode banner -->
+    <div id="demo-banner" class="hidden bg-amber-400 text-amber-950 text-xs font-semibold px-4 py-1.5 flex items-center justify-center gap-2 shrink-0 text-center">
+        <i class="fa-solid fa-flask"></i>
+        <span>DEMO MODE — sample data loaded. Everything stays on this device; nothing is uploaded. Template demo only.</span>
+        <button onclick="exitDemoMode()" class="ml-2 underline font-bold">Hide</button>
+    </div>
+
+    <main class="flex-1 overflow-y-auto relative pb-20" tabindex="0" aria-label="Handover form">
+        <div class="max-w-7xl mx-auto p-4 sm:p-6 lg:p-8">
+
+            <!-- TAB 1: IMIST-AMBO -->
+            <div id="tab-imist" class="tab-content active">
+                <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 mb-6">
+                    <h2 class="text-xl font-bold text-slate-800 mb-6 flex items-center gap-2">
+                        <span class="bg-blue-100 text-blue-700 px-3 py-1 rounded-lg">IMIST</span> Acute Event & Logistics
+                    </h2>
+                    
+                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                        <div class="space-y-6">
+                            <div class="input-group">
+                                <label><i class="fa-solid fa-id-card text-blue-500 mr-2"></i>Identification & Logistics</label>
+                                <div class="grid grid-cols-2 gap-2 mb-2">
+                                    <input type="text" id="in-ref-loc" class="trigger-sync" placeholder="Referring Location">
+                                    <input type="text" id="in-dest-loc" class="trigger-sync" placeholder="Destination">
+                                </div>
+                                <div class="flex gap-2 mb-2">
+                                    <input type="number" id="in-age" class="trigger-sync w-1/4" placeholder="Age">
+                                    <div class="flex w-3/4 gap-2" id="sex-toggles">
+                                        <button class="touch-btn flex-1" onclick="setToggle('in-sex', 'Male', this)">Male</button>
+                                        <button class="touch-btn flex-1" onclick="setToggle('in-sex', 'Female', this)">Female</button>
+                                    </div>
+                                    <input type="hidden" id="in-sex" class="trigger-sync">
+                                </div>
+                                <div class="flex gap-2">
+                                    <div class="stepper-container w-1/2">
+                                        <div class="bg-slate-200 px-3 py-2 text-sm font-bold text-slate-600 border-r border-slate-300">Wt (kg)</div>
+                                        <button class="stepper-btn w-10" onclick="stepVal('in-weight', -5)">-</button>
+                                        <input type="text" id="in-weight" class="stepper-val trigger-sync" value="80" readonly>
+                                        <button class="stepper-btn w-10" onclick="stepVal('in-weight', 5)">+</button>
+                                    </div>
+                                    <select id="in-priority" class="trigger-sync w-1/2 p-2 border-2 border-slate-300 rounded-lg bg-slate-50 outline-none focus:border-blue-500 text-slate-600 font-semibold text-sm">
+                                        <option value="">Priority...</option>
+                                        <option value="Time Critical (P1)">Time Critical (P1)</option>
+                                        <option value="Urgent (P2)">Urgent (P2)</option>
+                                        <option value="Routine (P3)">Routine (P3)</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div class="input-group">
+                                <label><i class="fa-solid fa-car-burst text-blue-500 mr-2"></i>Mechanism / Diagnosis</label>
+                                <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-2">
+                                    <button class="touch-btn" onclick="setToggle('in-mech', 'Blunt', this)">Blunt</button>
+                                    <button class="touch-btn" onclick="setToggle('in-mech', 'Penetrating', this)">Penetrating</button>
+                                    <button class="touch-btn" onclick="setToggle('in-mech', 'Medical', this)">Medical</button>
+                                    <button class="touch-btn" onclick="setToggle('in-mech', 'Neuro', this)">Neuro</button>
+                                    <button class="touch-btn" onclick="setToggle('in-mech', 'Cardiac', this)">Cardiac</button>
+                                </div>
+                                <input type="hidden" id="in-mech" class="trigger-sync">
+                                <div class="flex gap-2 mb-2">
+                                    <div class="w-1/3 relative">
+                                        <span class="absolute -top-2 left-2 bg-white px-1 text-[0.6rem] font-bold text-slate-400 uppercase">Onset Time</span>
+                                        <input type="time" id="in-time-onset" class="trigger-sync w-full h-full text-center">
+                                    </div>
+                                    <input type="text" id="in-mech-detail" class="trigger-sync w-2/3" placeholder="Specifics (e.g., Fall 4m, MBA vs Car)">
+                                </div>
+                                <input type="text" id="in-diagnosis" class="trigger-sync font-bold text-blue-800 bg-blue-50 border-blue-200" placeholder="Working Diagnosis / Main Problem">
+                            </div>
+                        </div>
+
+                        <div class="input-group">
+                            <label><i class="fa-solid fa-person-burst text-blue-500 mr-2"></i>Injuries (Tap to Add)</label>
+                            <div class="flex flex-col sm:flex-row gap-4">
+                                <div class="bg-slate-50 border-2 border-slate-200 rounded-xl p-4 flex justify-center w-full sm:w-1/2 relative">
+                                    <svg viewBox="0 0 100 220" class="w-full max-w-[150px] h-auto drop-shadow-md">
+                                        <circle cx="50" cy="20" r="16" class="body-part bmap-Head" onclick="openInjuryModal('Head')"/>
+                                        <rect x="32" y="40" width="36" height="40" rx="8" class="body-part bmap-Chest" onclick="openInjuryModal('Chest')"/>
+                                        <rect x="32" y="85" width="36" height="35" rx="8" class="body-part bmap-Abdomen-Pelvis" onclick="openInjuryModal('Abdomen/Pelvis')"/>
+                                        <rect x="12" y="40" width="16" height="60" rx="8" class="body-part bmap-Left-Arm" onclick="openInjuryModal('Left Arm')"/>
+                                        <rect x="72" y="40" width="16" height="60" rx="8" class="body-part bmap-Right-Arm" onclick="openInjuryModal('Right Arm')"/>
+                                        <rect x="32" y="125" width="16" height="80" rx="8" class="body-part bmap-Left-Leg" onclick="openInjuryModal('Left Leg')"/>
+                                        <rect x="52" y="125" width="16" height="80" rx="8" class="body-part bmap-Right-Leg" onclick="openInjuryModal('Right Leg')"/>
+                                    </svg>
+                                </div>
+                                <div class="w-full sm:w-1/2 bg-slate-50 border border-slate-200 rounded-xl p-3 h-48 overflow-y-auto">
+                                    <h4 class="text-xs font-bold text-slate-400 uppercase mb-2">Identified Injuries</h4>
+                                    <div id="injury-tags-container-1" class="flex flex-col gap-2">
+                                        <div class="text-sm text-slate-400 italic">No injuries recorded. Tap the body map.</div>
+                                    </div>
+                                    <input type="hidden" id="in-injuries-data" class="trigger-sync">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-8 border-t border-slate-200 mt-6 pt-6">
+                        <div class="input-group">
+                            <div class="flex justify-between items-center mb-1">
+                                <label class="!mb-0"><i class="fa-solid fa-wave-square text-blue-500 mr-2"></i>Signs (Initial Vitals)</label>
+                            </div>
+                            <div class="grid grid-cols-2 gap-3">
+                                <div class="bg-slate-50 border border-slate-200 rounded-lg p-2">
+                                    <span class="text-[0.65rem] text-slate-500 font-bold uppercase">HR</span>
+                                    <input type="number" id="in-signs-hr" class="trigger-sync w-full bg-transparent font-bold text-lg outline-none" placeholder="bpm">
+                                </div>
+                                <div class="bg-slate-50 border border-slate-200 rounded-lg p-2">
+                                    <span class="text-[0.65rem] text-slate-500 font-bold uppercase flex justify-between">BP (Sys/Dia) <span id="map-display" class="text-pink-600">MAP: --</span></span>
+                                    <div class="flex items-center">
+                                        <input type="number" id="in-signs-sys" class="trigger-sync w-1/2 bg-transparent font-bold text-lg outline-none text-right" placeholder="120">
+                                        <span class="text-slate-400 font-bold mx-1">/</span>
+                                        <input type="number" id="in-signs-dia" class="trigger-sync w-1/2 bg-transparent font-bold text-lg outline-none" placeholder="80">
+                                    </div>
+                                </div>
+                                <div class="bg-slate-50 border border-slate-200 rounded-lg p-2">
+                                    <span class="text-[0.65rem] text-slate-500 font-bold uppercase">SpO2 %</span>
+                                    <input type="number" id="in-signs-spo2" class="trigger-sync w-full bg-transparent font-bold text-lg outline-none text-blue-600" placeholder="%">
+                                </div>
+                                <div class="bg-slate-50 border border-slate-200 rounded-lg p-2">
+                                    <span class="text-[0.65rem] text-slate-500 font-bold uppercase">Resp Rate</span>
+                                    <input type="number" id="in-signs-rr" class="trigger-sync w-full bg-transparent font-bold text-lg outline-none" placeholder="bpm">
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="input-group">
+                            <label><i class="fa-solid fa-truck-medical text-blue-500 mr-2"></i>Treatment (Pre-Hospital)</label>
+                            <div class="flex flex-wrap gap-2 mb-2" id="tx-toggles-container">
+                                <button class="touch-btn text-sm rounded-full" onclick="toggleMulti('in-tx', 'IV Access', this)">IV Access</button>
+                                <button class="touch-btn text-sm rounded-full" onclick="toggleMulti('in-tx', 'TXA Given', this)">TXA</button>
+                                <button class="touch-btn text-sm rounded-full" onclick="toggleMulti('in-tx', 'Analgesia', this)">Analgesia</button>
+                                <button class="touch-btn text-sm rounded-full" onclick="toggleMulti('in-tx', 'Sedation', this)">Sedation</button>
+                                <button class="touch-btn text-sm rounded-full" onclick="toggleMulti('in-tx', 'Antibiotics', this)">Antibiotics</button>
+                                <button class="touch-btn text-sm rounded-full" onclick="toggleMulti('in-tx', 'Intubated', this)">Intubated</button>
+                            </div>
+                            <input type="hidden" id="in-tx-data" class="trigger-sync">
+                            <input type="text" id="in-tx-detail" class="trigger-sync mt-2" placeholder="Other specific treatments...">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- AMBO Section -->
+                <div id="ambo-section">
+                    <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 mb-6">
+                        <h2 class="text-xl font-bold text-slate-800 mb-6 flex items-center gap-2">
+                            <span class="bg-orange-100 text-orange-700 px-3 py-1 rounded-lg">AMBO</span> Background
+                        </h2>
+                        
+                        <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                            <div class="input-group">
+                                <label><i class="fa-solid fa-triangle-exclamation text-orange-500 mr-2"></i>Allergies</label>
+                                <div class="flex gap-2 mb-2">
+                                    <button class="touch-btn flex-1" onclick="setToggle('in-allergy-cat', 'NKDA', this)">NKDA</button>
+                                    <button class="touch-btn flex-1 critical" onclick="setToggle('in-allergy-cat', 'Penicillin', this)">Penicillin</button>
+                                    <button class="touch-btn flex-1" onclick="setToggle('in-allergy-cat', 'Other', this)">Other</button>
+                                </div>
+                                <input type="hidden" id="in-allergy-cat" class="trigger-sync">
+                                <input type="text" id="in-allergy-detail" class="trigger-sync" placeholder="Reaction specifics...">
+                            </div>
+
+                            <div class="input-group">
+                                <label><i class="fa-solid fa-clock-rotate-left text-orange-500 mr-2"></i>Background History</label>
+                                <div class="flex flex-wrap gap-2 mb-2" id="bg-toggles-container">
+                                    <button class="touch-btn text-sm rounded-full" onclick="toggleMulti('in-bg', 'IHD', this)">IHD</button>
+                                    <button class="touch-btn text-sm rounded-full" onclick="toggleMulti('in-bg', 'Asthma/COPD', this)">Asthma/COPD</button>
+                                    <button class="touch-btn text-sm rounded-full" onclick="toggleMulti('in-bg', 'Diabetes', this)">Diabetes</button>
+                                    <button class="touch-btn text-sm rounded-full" onclick="toggleMulti('in-bg', 'HTN', this)">HTN</button>
+                                    <button class="touch-btn text-sm rounded-full" onclick="toggleMulti('in-bg', 'Renal', this)">Renal</button>
+                                </div>
+                                <input type="hidden" id="in-bg-data" class="trigger-sync">
+                                <input type="text" id="in-bg-detail" class="trigger-sync mt-2" placeholder="Other background history...">
+                            </div>
+
+                            <div class="input-group">
+                                <label><i class="fa-solid fa-pills text-orange-500 mr-2"></i>Medications (High Risk)</label>
+                                <div class="flex flex-wrap gap-2 mb-2" id="med-toggles-container">
+                                    <button class="touch-btn text-sm rounded-full" onclick="toggleMulti('in-med', 'Anticoagulant', this)">Anticoagulant</button>
+                                    <button class="touch-btn text-sm rounded-full" onclick="toggleMulti('in-med', 'Antiplatelet', this)">Antiplatelet</button>
+                                    <button class="touch-btn text-sm rounded-full" onclick="toggleMulti('in-med', 'Insulin', this)">Insulin</button>
+                                    <button class="touch-btn text-sm rounded-full" onclick="toggleMulti('in-med', 'Steroids', this)">Steroids</button>
+                                </div>
+                                <input type="hidden" id="in-med-data" class="trigger-sync">
+                                <input type="text" id="in-med-detail" class="trigger-sync mt-2" placeholder="Specific meds (e.g., Apixaban, Clopidogrel)">
+                            </div>
+
+                            <div class="input-group">
+                                <label><i class="fa-solid fa-circle-info text-orange-500 mr-2"></i>Other (Logistical/Retrieval Needs)</label>
+                                <div class="flex flex-wrap gap-2 mb-2" id="other-toggles-container">
+                                    <button class="touch-btn text-sm rounded-full critical" onclick="toggleMulti('in-other', 'Infection Risk', this)">Infection Risk</button>
+                                    <button class="touch-btn text-sm rounded-full critical" onclick="toggleMulti('in-other', 'Needs Blood', this)">Needs Blood</button>
+                                    <button class="touch-btn text-sm rounded-full critical" onclick="toggleMulti('in-other', 'Bariatric', this)">Bariatric</button>
+                                    <button class="touch-btn text-sm rounded-full" onclick="toggleMulti('in-other', 'NOK Present', this)">NOK Present</button>
+                                </div>
+                                <input type="hidden" id="in-other-data" class="trigger-sync">
+                                <input type="text" id="in-other-detail" class="trigger-sync mt-2" placeholder="Additional notes...">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- TAB 2: Primary Survey & ZPS -->
+            <div id="tab-primary" class="tab-content">
+                <div class="bg-slate-800 rounded-xl shadow-lg border border-slate-700 p-6 mb-6">
+                    <h2 class="text-lg font-bold text-white mb-4"><i class="fa-solid fa-users-gear text-teal-400 mr-2"></i>Zero Point Survey (ZPS) - Team Readiness</h2>
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <label class="flex items-center p-4 bg-slate-700 rounded-lg cursor-pointer hover:bg-slate-600 transition">
+                            <input type="checkbox" class="w-6 h-6 mr-3 accent-teal-500 trigger-sync" id="zps-self">
+                            <span class="text-white font-semibold">Self / Team Roles Assigned</span>
+                        </label>
+                        <label class="flex items-center p-4 bg-slate-700 rounded-lg cursor-pointer hover:bg-slate-600 transition">
+                            <input type="checkbox" class="w-6 h-6 mr-3 accent-teal-500 trigger-sync" id="zps-env">
+                            <span class="text-white font-semibold">Equipment Prepped</span>
+                        </label>
+                        <label class="flex items-center p-4 bg-slate-700 rounded-lg cursor-pointer hover:bg-slate-600 transition">
+                            <input type="checkbox" class="w-6 h-6 mr-3 accent-teal-500 trigger-sync" id="zps-update">
+                            <span class="text-white font-semibold">Shared Mental Model Briefed</span>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 mb-6">
+                    <h2 class="text-xl font-bold text-slate-800 mb-6 border-b pb-2">Primary Survey (<span class="text-red-500">C</span>ABCDE)</h2>
+                    
+                    <div class="space-y-6">
+                        
+                        <!-- C Catastrophic -->
+                        <div class="input-group p-4 bg-red-50 border-2 border-red-200 rounded-xl">
+                            <label class="text-red-700 text-base"><span class="text-xl mr-1">&lt;C&gt;</span> Catastrophic Haemorrhage</label>
+                            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                                <div>
+                                    <h4 class="text-xs font-bold text-slate-500 uppercase mb-2">Assessment</h4>
+                                    <div class="flex flex-wrap gap-2 mb-2">
+                                        <button class="touch-btn text-sm" onclick="setToggle('ps-c-haem-ass', 'None', this)">None</button>
+                                        <button class="touch-btn text-sm critical" onclick="setToggle('ps-c-haem-ass', 'Active Bleeding', this)">Active Haemorrhage</button>
+                                    </div>
+                                    <input type="hidden" id="ps-c-haem-ass" class="trigger-sync">
+                                </div>
+                                <div>
+                                    <h4 class="text-xs font-bold text-slate-500 uppercase mb-2">Interventions</h4>
+                                    <div class="flex flex-wrap gap-2 mb-2">
+                                        <button class="touch-btn text-sm critical" onclick="toggleMulti('ps-c-haem', 'Direct Pressure', this)">Direct Pressure</button>
+                                        <button class="touch-btn text-sm critical" onclick="toggleMulti('ps-c-haem', 'Tourniquet', this)">Tourniquet</button>
+                                        <button class="touch-btn text-sm critical" onclick="toggleMulti('ps-c-haem', 'Pelvic Binder', this)">Pelvic Binder</button>
+                                        <button class="touch-btn text-sm critical" onclick="toggleMulti('ps-c-haem', 'Packed', this)">Wound Packed</button>
+                                    </div>
+                                    <input type="hidden" id="ps-c-haem" class="trigger-sync">
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- A Airway -->
+                        <div class="input-group border-t border-slate-200 pt-6">
+                            <label><span class="text-xl text-blue-600 mr-1">A</span> Airway & C-Spine</label>
+                            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                                <div>
+                                    <h4 class="text-xs font-bold text-slate-400 uppercase mb-2">Assessment</h4>
+                                    <div class="flex flex-wrap gap-2">
+                                        <button class="touch-btn text-sm" onclick="setToggle('ps-a-ass', 'Patent', this)">Patent</button>
+                                        <button class="touch-btn text-sm" onclick="setToggle('ps-a-ass', 'Partial Obstruction', this)">Partial Obstr.</button>
+                                        <button class="touch-btn text-sm critical" onclick="setToggle('ps-a-ass', 'Complete Obstruction', this)">Complete Obstr.</button>
+                                        <button class="touch-btn text-sm" onclick="setToggle('ps-a-ass', 'Noisy/Gurgling', this)">Noisy/Gurgling</button>
+                                    </div>
+                                    <input type="hidden" id="ps-a-ass" class="trigger-sync">
+                                </div>
+                                <div>
+                                    <h4 class="text-xs font-bold text-slate-400 uppercase mb-2">Interventions</h4>
+                                    <div class="flex flex-wrap gap-2">
+                                        <button class="touch-btn text-sm" onclick="setToggle('ps-a', 'Positioned/Suction', this)">Position / Suction</button>
+                                        <button class="touch-btn text-sm" onclick="setToggle('ps-a', 'OPA/NPA', this)">OPA / NPA</button>
+                                        <button class="touch-btn text-sm" onclick="setToggle('ps-a', 'iGel/SGA', this)">iGel / SGA</button>
+                                        <button class="touch-btn text-sm" onclick="setToggle('ps-a', 'Intubated', this)">Intubated (ETT)</button>
+                                        <button class="touch-btn text-sm critical" onclick="setToggle('ps-a', 'Surgical', this)">Surgical Airway</button>
+                                    </div>
+                                    <input type="hidden" id="ps-a" class="trigger-sync">
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- B Breathing -->
+                        <div class="input-group border-t border-slate-200 pt-6">
+                            <label><span class="text-xl text-blue-500 mr-1">B</span> Breathing</label>
+                            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                                <div>
+                                    <h4 class="text-xs font-bold text-slate-400 uppercase mb-2">Assessment (Status & Sounds)</h4>
+                                    <div class="flex flex-wrap gap-2">
+                                        <button class="touch-btn text-sm" onclick="setToggle('ps-b-status', 'Clear & Spont', this)">Clear & Spont</button>
+                                        <button class="touch-btn text-sm" onclick="setToggle('ps-b-status', 'Wheeze', this)">Wheeze</button>
+                                        <button class="touch-btn text-sm" onclick="setToggle('ps-b-status', 'Creps', this)">Creps</button>
+                                        <button class="touch-btn text-sm critical" onclick="setToggle('ps-b-status', 'Decreased', this)">Decreased</button>
+                                    </div>
+                                    <input type="hidden" id="ps-b-status" class="trigger-sync">
+                                </div>
+                                <div>
+                                    <h4 class="text-xs font-bold text-slate-400 uppercase mb-2">Interventions</h4>
+                                    <div class="flex flex-wrap gap-2">
+                                        <button class="touch-btn text-sm" onclick="toggleMulti('ps-b-int', 'O2 Therapy', this)">O2 Therapy</button>
+                                        <button class="touch-btn text-sm" onclick="toggleMulti('ps-b-int', 'NIV', this)">NIV</button>
+                                        <button class="touch-btn text-sm critical" onclick="toggleMulti('ps-b-int', 'Decompression', this)">Needle Decomp</button>
+                                        <button class="touch-btn text-sm critical" onclick="toggleMulti('ps-b-int', 'Chest Drain', this)">Chest Drain</button>
+                                    </div>
+                                    <input type="hidden" id="ps-b-int-data" class="trigger-sync">
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- C Circulation -->
+                        <div class="input-group border-t border-slate-200 pt-6">
+                            <label><span class="text-xl text-pink-600 mr-1">C</span> Circulation</label>
+                            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                                <div>
+                                    <h4 class="text-xs font-bold text-slate-400 uppercase mb-2">Assessment</h4>
+                                    <div class="flex flex-wrap gap-2 mb-4">
+                                        <button class="touch-btn text-sm" onclick="setToggle('ps-c-shock', 'Normotensive', this)">Normotensive</button>
+                                        <button class="touch-btn text-sm critical" onclick="setToggle('ps-c-shock', 'Hypovolaemic', this)">Hypovolaemic</button>
+                                        <button class="touch-btn text-sm critical" onclick="setToggle('ps-c-shock', 'Cardiogenic', this)">Cardiogenic</button>
+                                        <button class="touch-btn text-sm critical" onclick="setToggle('ps-c-shock', 'Distributive', this)">Distributive</button>
+                                        <button class="touch-btn text-sm critical" onclick="setToggle('ps-c-shock', 'Obstructive', this)">Obstructive</button>
+                                    </div>
+                                    <input type="hidden" id="ps-c-shock" class="trigger-sync">
+                                    
+                                    <span class="text-[0.65rem] font-bold text-slate-500 uppercase block mb-1">Pulse Quality</span>
+                                    <div class="flex flex-wrap gap-2 mb-3">
+                                        <button class="touch-btn text-sm" onclick="setToggle('ps-c-pulse', 'Regular', this)">Reg Pulse</button>
+                                        <button class="touch-btn text-sm" onclick="setToggle('ps-c-pulse', 'Irregular', this)">Irreg Pulse</button>
+                                        <button class="touch-btn text-sm" onclick="setToggle('ps-c-pulse', 'Thready', this)">Thready Pulse</button>
+                                        <button class="touch-btn text-sm critical" onclick="setToggle('ps-c-pulse', 'Absent', this)">Absent</button>
+                                    </div>
+                                    <input type="hidden" id="ps-c-pulse" class="trigger-sync">
+
+                                    <span class="text-[0.65rem] font-bold text-slate-500 uppercase block mb-1">Capillary Refill (CRT)</span>
+                                    <div class="flex flex-wrap gap-2">
+                                        <button class="touch-btn text-sm" onclick="setToggle('ps-c-crt', '<2s', this)">CRT &lt;2s</button>
+                                        <button class="touch-btn text-sm critical" onclick="setToggle('ps-c-crt', '>2s', this)">CRT &gt;2s</button>
+                                    </div>
+                                    <input type="hidden" id="ps-c-crt" class="trigger-sync">
+                                </div>
+                                <div>
+                                    <h4 class="text-xs font-bold text-slate-400 uppercase mb-2">Interventions</h4>
+                                    
+                                    <span class="text-[0.65rem] font-bold text-slate-500 uppercase block mb-1">Massive Transfusion / Fluids</span>
+                                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 bg-slate-50 p-2 rounded-xl border border-slate-200 mb-4">
+                                        <div class="bg-white p-2 rounded-lg border border-red-100 flex flex-col items-center shadow-sm">
+                                            <span class="text-[0.6rem] font-bold text-red-700 uppercase mb-1">PRBC (U)</span>
+                                            <div class="stepper-container w-full h-10">
+                                                <button class="stepper-btn w-1/3 bg-red-100 text-red-700" onclick="stepVal('mtp-prbc', -1)">-</button>
+                                                <input type="text" id="mtp-prbc" class="stepper-val text-red-700 trigger-sync text-sm" value="0" readonly>
+                                                <button class="stepper-btn w-1/3 bg-red-200 text-red-700" onclick="stepVal('mtp-prbc', 1)">+</button>
+                                            </div>
+                                        </div>
+                                        <div class="bg-white p-2 rounded-lg border border-yellow-100 flex flex-col items-center shadow-sm">
+                                            <span class="text-[0.6rem] font-bold text-yellow-700 uppercase mb-1">FFP (U)</span>
+                                            <div class="stepper-container w-full h-10">
+                                                <button class="stepper-btn w-1/3 bg-yellow-100 text-yellow-700" onclick="stepVal('mtp-ffp', -1)">-</button>
+                                                <input type="text" id="mtp-ffp" class="stepper-val text-yellow-700 trigger-sync text-sm" value="0" readonly>
+                                                <button class="stepper-btn w-1/3 bg-yellow-200 text-yellow-700" onclick="stepVal('mtp-ffp', 1)">+</button>
+                                            </div>
+                                        </div>
+                                        <div class="bg-white p-2 rounded-lg border border-blue-100 flex flex-col items-center shadow-sm">
+                                            <span class="text-[0.6rem] font-bold text-blue-700 uppercase mb-1">Crys (L)</span>
+                                            <div class="stepper-container w-full h-10">
+                                                <button class="stepper-btn w-1/3 bg-blue-100 text-blue-700" onclick="stepVal('mtp-crys', -0.5, 1)">-</button>
+                                                <input type="text" id="mtp-crys" class="stepper-val text-blue-700 trigger-sync text-sm" value="0" readonly>
+                                                <button class="stepper-btn w-1/3 bg-blue-200 text-blue-700" onclick="stepVal('mtp-crys', 0.5, 1)">+</button>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <span class="text-[0.65rem] font-bold text-slate-500 uppercase block mb-1">Vasoactive / Inotropes</span>
+                                    <div class="flex flex-wrap gap-2 mb-1" id="ps-pressor-toggles-container">
+                                        <button class="touch-btn text-sm" onclick="toggleMulti('ps-c-pressors', 'Push Adrenaline', this)">Push Adrenaline</button>
+                                        <button class="touch-btn text-sm" onclick="toggleMulti('ps-c-pressors', 'Push Metaraminol', this)">Push Metaraminol</button>
+                                        <button class="touch-btn text-sm" onclick="toggleMulti('ps-c-pressors', 'Periph Norad', this)">Periph Norad Inf.</button>
+                                    </div>
+                                    <input type="hidden" id="ps-c-pressors-data" class="trigger-sync">
+                                    <input type="text" id="ps-c-pressors-detail" class="trigger-sync text-sm" placeholder="Pressor doses/details...">
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- D Disability -->
+                        <div class="input-group border-t border-slate-200 pt-6">
+                            <label><span class="text-xl text-green-600 mr-1">D</span> Disability</label>
+                            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                                <div>
+                                    <h4 class="text-xs font-bold text-slate-400 uppercase mb-2">Assessment</h4>
+                                    <!-- Pupils & Glu Linked to Tab 3 -->
+                                    <div class="grid grid-cols-3 gap-2 mb-4 bg-slate-50 p-2 rounded border border-slate-200">
+                                        <div>
+                                            <label class="dense-label text-[0.65rem] text-blue-600"><i class="fa-solid fa-link mr-1"></i>Pupils L</label>
+                                            <div class="flex gap-1">
+                                                <input type="number" id="ps-pupil-l-size" aria-label="Left pupil size (mm)" class="dense-input trigger-sync w-1/2" placeholder="mm">
+                                                <select id="ps-pupil-l-react" aria-label="Left pupil reactivity" class="dense-input trigger-sync w-1/2">
+                                                    <option value="">+/-</option><option value="+">+</option><option value="-">-</option><option value="s">s</option>
+                                                </select>
+                                            </div>
+                                        </div>
+                                        <div>
+                                            <label class="dense-label text-[0.65rem] text-blue-600"><i class="fa-solid fa-link mr-1"></i>Pupils R</label>
+                                            <div class="flex gap-1">
+                                                <input type="number" id="ps-pupil-r-size" aria-label="Right pupil size (mm)" class="dense-input trigger-sync w-1/2" placeholder="mm">
+                                                <select id="ps-pupil-r-react" aria-label="Right pupil reactivity" class="dense-input trigger-sync w-1/2">
+                                                    <option value="">+/-</option><option value="+">+</option><option value="-">-</option><option value="s">s</option>
+                                                </select>
+                                            </div>
+                                        </div>
+                                        <div>
+                                            <label class="dense-label text-[0.65rem] text-blue-600"><i class="fa-solid fa-link mr-1"></i>Glucose</label>
+                                            <input type="number" step="0.1" id="ps-d-glu" aria-label="Glucose (mmol/L)" class="dense-input trigger-sync" placeholder="mmol/L">
+                                        </div>
+                                    </div>
+                                    
+                                    <div class="flex justify-between items-center mb-2">
+                                        <span class="text-sm font-bold text-slate-600">GCS Calculator</span>
+                                        <div class="text-xl font-bold bg-green-100 text-green-800 px-3 rounded border border-green-300" id="gcs-display-2">GCS 15</div>
+                                    </div>
+                                    <div class="bg-slate-50 p-2 rounded-xl border border-slate-200 space-y-2">
+                                        <div class="flex items-center">
+                                            <div class="w-16 font-bold text-slate-500 text-xs">Eyes</div>
+                                            <div class="flex gap-1 flex-1 overflow-x-auto">
+                                                <button class="touch-btn flex-1 text-xs py-1 px-1 min-h-[36px]" onclick="setGCS('E', 4, this)">4 Spont</button>
+                                                <button class="touch-btn flex-1 text-xs py-1 px-1 min-h-[36px]" onclick="setGCS('E', 3, this)">3 Voice</button>
+                                                <button class="touch-btn flex-1 text-xs py-1 px-1 min-h-[36px]" onclick="setGCS('E', 2, this)">2 Pain</button>
+                                                <button class="touch-btn flex-1 text-xs py-1 px-1 min-h-[36px]" onclick="setGCS('E', 1, this)">1 None</button>
+                                            </div>
+                                        </div>
+                                        <div class="flex items-center">
+                                            <div class="w-16 font-bold text-slate-500 text-xs">Verbal</div>
+                                            <div class="flex gap-1 flex-1 overflow-x-auto">
+                                                <button class="touch-btn flex-1 text-xs py-1 px-1 min-h-[36px]" onclick="setGCS('V', 5, this)">5 Orient</button>
+                                                <button class="touch-btn flex-1 text-xs py-1 px-1 min-h-[36px]" onclick="setGCS('V', 4, this)">4 Confus</button>
+                                                <button class="touch-btn flex-1 text-xs py-1 px-1 min-h-[36px]" onclick="setGCS('V', 3, this)">3 Words</button>
+                                                <button class="touch-btn flex-1 text-xs py-1 px-1 min-h-[36px]" onclick="setGCS('V', 2, this)">2 Sound</button>
+                                                <button class="touch-btn flex-1 text-xs py-1 px-1 min-h-[36px]" onclick="setGCS('V', 1, this)">1 None</button>
+                                                <button class="touch-btn flex-1 text-xs py-1 px-1 min-h-[36px] bg-slate-200" onclick="setGCS('V', '1T', this)">1T Tube</button>
+                                            </div>
+                                        </div>
+                                        <div class="flex items-center">
+                                            <div class="w-16 font-bold text-slate-500 text-xs">Motor</div>
+                                            <div class="flex gap-1 flex-1 overflow-x-auto">
+                                                <button class="touch-btn flex-1 text-xs py-1 px-1 min-h-[36px]" onclick="setGCS('M', 6, this)">6 Obeys</button>
+                                                <button class="touch-btn flex-1 text-xs py-1 px-1 min-h-[36px]" onclick="setGCS('M', 5, this)">5 Local</button>
+                                                <button class="touch-btn flex-1 text-xs py-1 px-1 min-h-[36px]" onclick="setGCS('M', 4, this)">4 Flex-N</button>
+                                                <button class="touch-btn flex-1 text-xs py-1 px-1 min-h-[36px]" onclick="setGCS('M', 3, this)">3 Flex-A</button>
+                                                <button class="touch-btn flex-1 text-xs py-1 px-1 min-h-[36px]" onclick="setGCS('M', 2, this)">2 Ext</button>
+                                                <button class="touch-btn flex-1 text-xs py-1 px-1 min-h-[36px]" onclick="setGCS('M', 1, this)">1 None</button>
+                                            </div>
+                                        </div>
+                                        <input type="hidden" id="gcs-e" value="4" class="trigger-sync">
+                                        <input type="hidden" id="gcs-v" value="5" class="trigger-sync">
+                                        <input type="hidden" id="gcs-m" value="6" class="trigger-sync">
+                                    </div>
+                                </div>
+                                <div>
+                                    <h4 class="text-xs font-bold text-slate-400 uppercase mb-2">Interventions</h4>
+                                    <div class="flex flex-wrap gap-2">
+                                        <button class="touch-btn text-sm" onclick="toggleMulti('ps-d-int', 'Posture 30°', this)">Posture 30°</button>
+                                        <button class="touch-btn text-sm" onclick="toggleMulti('ps-d-int', 'Hypertonic Saline', this)">Hypertonic Saline</button>
+                                        <button class="touch-btn text-sm" onclick="toggleMulti('ps-d-int', 'Mannitol', this)">Mannitol</button>
+                                        <button class="touch-btn text-sm" onclick="toggleMulti('ps-d-int', 'Anti-epileptic', this)">Anti-epileptic</button>
+                                        <button class="touch-btn text-sm" onclick="toggleMulti('ps-d-int', 'Glucose Administered', this)">Glucose Administered</button>
+                                    </div>
+                                    <input type="hidden" id="ps-d-int-data" class="trigger-sync">
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- E Exposure -->
+                        <div class="input-group border-t border-slate-200 pt-6 mt-6">
+                            <label><span class="text-xl text-orange-500 mr-1">E</span> Exposure & Environment</label>
+                            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                                <div>
+                                    <h4 class="text-xs font-bold text-slate-400 uppercase mb-2">Assessment (Linked Body Map)</h4>
+                                    <div class="flex flex-col sm:flex-row gap-4 mb-4">
+                                        <div class="bg-slate-50 border-2 border-slate-200 rounded-xl p-4 flex justify-center w-full sm:w-1/2 relative">
+                                            <svg viewBox="0 0 100 220" class="w-full max-w-[150px] h-auto drop-shadow-md">
+                                                <circle cx="50" cy="20" r="16" class="body-part bmap-Head" onclick="openInjuryModal('Head')"/>
+                                                <rect x="32" y="40" width="36" height="40" rx="8" class="body-part bmap-Chest" onclick="openInjuryModal('Chest')"/>
+                                                <rect x="32" y="85" width="36" height="35" rx="8" class="body-part bmap-Abdomen-Pelvis" onclick="openInjuryModal('Abdomen/Pelvis')"/>
+                                                <rect x="12" y="40" width="16" height="60" rx="8" class="body-part bmap-Left-Arm" onclick="openInjuryModal('Left Arm')"/>
+                                                <rect x="72" y="40" width="16" height="60" rx="8" class="body-part bmap-Right-Arm" onclick="openInjuryModal('Right Arm')"/>
+                                                <rect x="32" y="125" width="16" height="80" rx="8" class="body-part bmap-Left-Leg" onclick="openInjuryModal('Left Leg')"/>
+                                                <rect x="52" y="125" width="16" height="80" rx="8" class="body-part bmap-Right-Leg" onclick="openInjuryModal('Right Leg')"/>
+                                            </svg>
+                                        </div>
+                                        <div class="w-full sm:w-1/2 bg-slate-50 border border-slate-200 rounded-xl p-3 h-48 overflow-y-auto">
+                                            <div id="injury-tags-container-2" class="flex flex-col gap-2">
+                                                <div class="text-sm text-slate-400 italic">No injuries recorded. Tap the body map.</div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div class="flex gap-2 items-center">
+                                        <span class="text-xs font-bold text-slate-500 uppercase whitespace-nowrap">Temp (°C)</span>
+                                        <div class="stepper-container w-48">
+                                            <button class="stepper-btn text-orange-600 w-1/3 bg-orange-100" onclick="stepBoundedVal('ps-e-temp', -0.5, 30, 42, 1)">-</button>
+                                            <input type="text" id="ps-e-temp" class="stepper-val text-orange-700 font-bold trigger-sync" value="36.5" readonly>
+                                            <button class="stepper-btn text-orange-600 w-1/3 bg-orange-200" onclick="stepBoundedVal('ps-e-temp', 0.5, 30, 42, 1)">+</button>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div>
+                                    <h4 class="text-xs font-bold text-slate-400 uppercase mb-2">Interventions</h4>
+                                    <div class="flex flex-wrap gap-2">
+                                        <button class="touch-btn text-sm" onclick="toggleMulti('ps-e-int', 'Bair Hugger', this)">Bair Hugger</button>
+                                        <button class="touch-btn text-sm" onclick="toggleMulti('ps-e-int', 'Warmed IV Fluids', this)">Warmed IV Fluids</button>
+                                        <button class="touch-btn text-sm" onclick="toggleMulti('ps-e-int', 'Blankets', this)">Blankets</button>
+                                        <button class="touch-btn text-sm" onclick="toggleMulti('ps-e-int', 'Splint / Traction', this)">Splint / Traction</button>
+                                        <button class="touch-btn text-sm" onclick="toggleMulti('ps-e-int', 'Wound Dressing', this)">Wound Dressing</button>
+                                    </div>
+                                    <input type="hidden" id="ps-e-int-data" class="trigger-sync">
+                                </div>
+                            </div>
+                        </div>
+
+                    </div>
+                </div>
+            </div>
+
+            <!-- TAB 3: CRITICAL CARE (Dense / Granular Flowsheet) -->
+            <div id="tab-critical" class="tab-content">
+                
+                <!-- Vitals Trend Log -->
+                <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 mb-6">
+                    <div class="flex justify-between items-center border-b border-slate-200 pb-2 mb-4">
+                        <h2 class="text-xl font-bold text-slate-800 flex items-center">
+                            <i class="fa-solid fa-chart-line text-orange-600 mr-2"></i> Vitals Trend Log
+                        </h2>
+                        <button onclick="addVitalsRow()" class="bg-orange-500 hover:bg-orange-600 text-white font-bold py-2 px-4 rounded-lg text-sm shadow transition"><i class="fa-solid fa-plus mr-1"></i> Add Timepoint</button>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-sm text-left border-collapse">
+                            <thead>
+                                <tr class="text-xs text-slate-500 uppercase bg-slate-100">
+                                    <th class="p-2 border">Time</th>
+                                    <th class="p-2 border">HR</th>
+                                    <th class="p-2 border">SBP</th>
+                                    <th class="p-2 border">DBP</th>
+                                    <th class="p-2 border">SpO2</th>
+                                    <th class="p-2 border text-purple-600">EtCO2</th>
+                                    <th class="p-2 border">GCS</th>
+                                    <th class="p-2 border text-orange-600">Temp</th>
+                                    <th class="p-2 border text-center"><i class="fa-solid fa-gear"></i></th>
+                                </tr>
+                            </thead>
+                            <tbody id="vitals-log-body">
+                                <!-- Dynamic rows -->
+                            </tbody>
+                        </table>
+                    </div>
+                    <input type="hidden" id="vitals-log-data" class="trigger-sync">
+                </div>
+
+                <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 mb-6">
+                    <h2 class="text-xl font-bold text-slate-800 mb-4 border-b pb-2 flex items-center">
+                        <i class="fa-solid fa-bed-pulse text-teal-600 mr-2"></i> Critical Care Flowsheet
+                    </h2>
+
+                    <!-- Patient Anthropometrics (Height & Weight Bi-Directional) -->
+                    <div class="mb-6 grid grid-cols-2 md:grid-cols-4 gap-3 bg-slate-50 p-3 rounded border border-slate-200">
+                        <div>
+                            <label class="dense-label">Height (cm)</label>
+                            <input type="number" id="cc-height" class="dense-input trigger-sync" placeholder="e.g. 175">
+                        </div>
+                        <div>
+                            <label class="dense-label flex items-center text-blue-600"><i class="fa-solid fa-link mr-1"></i>Weight (kg)</label>
+                            <input type="number" id="cc-weight" class="dense-input trigger-sync" oninput="syncWeightFromTab3(this.value)" placeholder="e.g. 80">
+                        </div>
+                    </div>
+
+                    <!-- Airway & Ventilation -->
+                    <div class="mb-6">
+                        <h3 class="text-sm font-bold text-blue-700 uppercase mb-3 bg-blue-50 p-2 rounded">Airway & Ventilation</h3>
+                        <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-3">
+                            <div>
+                                <label class="dense-label">Airway Type</label>
+                                <select id="cc-aw-type" class="dense-input trigger-sync">
+                                    <option value="">Select...</option>
+                                    <option value="ETT (Oral)">ETT (Oral)</option>
+                                    <option value="ETT (Nasal)">ETT (Nasal)</option>
+                                    <option value="Tracheostomy">Tracheostomy</option>
+                                    <option value="SGA / iGel">SGA / iGel</option>
+                                    <option value="NPA/OPA">NPA/OPA</option>
+                                    <option value="Native">Native</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="dense-label">Size (mm)</label>
+                                <input type="number" step="0.5" id="cc-aw-size" class="dense-input trigger-sync" placeholder="e.g. 8.0">
+                            </div>
+                            <div>
+                                <label class="dense-label">Length @ Teeth (cm)</label>
+                                <input type="number" id="cc-aw-depth" class="dense-input trigger-sync" placeholder="e.g. 23">
+                            </div>
+                            <div>
+                                <label class="dense-label">Cuff Pressure</label>
+                                <input type="number" id="cc-aw-cuff" class="dense-input trigger-sync" placeholder="cmH2O">
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-3 md:grid-cols-6 gap-3">
+                            <div class="col-span-3 md:col-span-1">
+                                <label class="dense-label">Vent Mode</label>
+                                <select id="cc-v-mode" class="dense-input trigger-sync">
+                                    <option value="">Select...</option>
+                                    <option value="PRVC / APVcmv">PRVC / APVcmv</option>
+                                    <option value="SIMV (Vol)">SIMV (Vol)</option>
+                                    <option value="SIMV (Press)">SIMV (Press)</option>
+                                    <option value="ASV">ASV</option>
+                                    <option value="CPAP / PS">CPAP / PS</option>
+                                    <option value="BIPAP / NIV">BIPAP / NIV</option>
+                                    <option value="HFNC">HFNC</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="dense-label">FiO2 (%)</label>
+                                <input type="number" id="cc-v-fio2" class="dense-input trigger-sync" placeholder="21-100">
+                            </div>
+                            <div>
+                                <label class="dense-label">PEEP</label>
+                                <input type="number" id="cc-v-peep" class="dense-input trigger-sync" placeholder="cmH2O">
+                            </div>
+                            <div>
+                                <label class="dense-label">Vt (mL)</label>
+                                <input type="number" id="cc-v-vt" class="dense-input trigger-sync" placeholder="mL">
+                            </div>
+                            <div>
+                                <label class="dense-label">Set RR</label>
+                                <input type="number" id="cc-v-rr" class="dense-input trigger-sync" placeholder="bpm">
+                            </div>
+                            <div>
+                                <label class="dense-label">PIP/Pmax</label>
+                                <input type="number" id="cc-v-pip" class="dense-input trigger-sync" placeholder="cmH2O">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ABG & Expanded Labs -->
+                    <div class="mb-6 grid grid-cols-1 lg:grid-cols-2 gap-4">
+                        <div>
+                            <h3 class="text-sm font-bold text-red-700 uppercase mb-3 bg-red-50 p-2 rounded">Recent ABG/VBG</h3>
+                            <div class="grid grid-cols-3 gap-3">
+                                <div>
+                                    <label class="dense-label">pH</label>
+                                    <input type="number" step="0.01" id="cc-abg-ph" class="dense-input trigger-sync" placeholder="7.35-7.45">
+                                </div>
+                                <div>
+                                    <label class="dense-label">pCO2</label>
+                                    <input type="number" step="0.1" id="cc-abg-pco2" class="dense-input trigger-sync" placeholder="mmHg">
+                                </div>
+                                <div>
+                                    <label class="dense-label">pO2</label>
+                                    <input type="number" step="1" id="cc-abg-po2" class="dense-input trigger-sync" placeholder="mmHg">
+                                </div>
+                                <div>
+                                    <label class="dense-label">HCO3</label>
+                                    <input type="number" step="0.1" id="cc-abg-hco3" class="dense-input trigger-sync" placeholder="mmol/L">
+                                </div>
+                                <div>
+                                    <label class="dense-label">Base Excess</label>
+                                    <input type="number" step="0.1" id="cc-abg-be" class="dense-input trigger-sync" placeholder="+/-">
+                                </div>
+                                <div>
+                                    <label class="dense-label">Lactate</label>
+                                    <input type="number" step="0.1" id="cc-abg-lactate" class="dense-input trigger-sync" placeholder="mmol/L">
+                                </div>
+                            </div>
+                        </div>
+                        <div>
+                            <h3 class="text-sm font-bold text-indigo-700 uppercase mb-3 bg-indigo-50 p-2 rounded">Other Labs (For SOFA & Handover)</h3>
+                            <div class="grid grid-cols-3 gap-3 mb-3">
+                                <div>
+                                    <label class="dense-label">Platelets (x10⁹/L)</label>
+                                    <input type="number" step="1" id="cc-lab-plt" class="dense-input trigger-sync" placeholder="e.g. 150">
+                                </div>
+                                <div>
+                                    <label class="dense-label">Bilirubin (µmol/L)</label>
+                                    <input type="number" step="1" id="cc-lab-bili" class="dense-input trigger-sync" placeholder="e.g. 18">
+                                </div>
+                                <div>
+                                    <label class="dense-label">Creatinine (µmol/L)</label>
+                                    <input type="number" step="1" id="cc-lab-cr" class="dense-input trigger-sync" placeholder="e.g. 90">
+                                </div>
+                            </div>
+                            <div class="grid grid-cols-3 gap-3">
+                                <div>
+                                    <label class="dense-label text-blue-600"><i class="fa-solid fa-link mr-1"></i>Glucose (mmol/L)</label>
+                                    <input type="number" step="0.1" id="cc-lab-glu" class="dense-input trigger-sync" placeholder="e.g. 6.5">
+                                </div>
+                                <div>
+                                    <label class="dense-label">Potassium (mmol/L)</label>
+                                    <input type="number" step="0.1" id="cc-lab-k" class="dense-input trigger-sync" placeholder="e.g. 4.2">
+                                </div>
+                                <div>
+                                    <label class="dense-label">Hb (g/L or g/dL)</label>
+                                    <input type="number" step="1" id="cc-lab-hb" class="dense-input trigger-sync" placeholder="e.g. 120">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Cardiovascular & Vascular Access -->
+                    <div class="mb-6">
+                        <h3 class="text-sm font-bold text-pink-700 uppercase mb-3 bg-pink-50 p-2 rounded">Cardiovascular & Vascular Access</h3>
+                        <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+                            <div>
+                                <label class="dense-label">Rhythm</label>
+                                <select id="cc-cv-rhythm" class="dense-input trigger-sync">
+                                    <option value="">Select...</option>
+                                    <option value="Sinus Rhythm">Sinus Rhythm</option>
+                                    <option value="Sinus Tach">Sinus Tach</option>
+                                    <option value="Sinus Brady">Sinus Brady</option>
+                                    <option value="AFib">Atrial Fibrillation</option>
+                                    <option value="SVT">SVT</option>
+                                    <option value="Heart Block">Heart Block</option>
+                                    <option value="Paced">Paced</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="dense-label">MAP Target</label>
+                                <input type="number" id="cc-cv-map" class="dense-input trigger-sync" placeholder="mmHg (e.g. 65)">
+                            </div>
+                        </div>
+                        
+                        <div class="mb-4">
+                            <label class="dense-label mb-2">Vascular Access (Lines / PIVC / IO)</label>
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                <!-- Slot 1 -->
+                                <div class="flex gap-2">
+                                    <select id="cc-acc-type-1" class="dense-input w-1/3 trigger-sync">
+                                        <option value="">Type...</option>
+                                        <option value="PIVC">PIVC</option>
+                                        <option value="CVC">CVC</option>
+                                        <option value="Art Line">Art Line</option>
+                                        <option value="PICC">PICC</option>
+                                        <option value="Vascath">Vascath</option>
+                                        <option value="IO">IO</option>
+                                    </select>
+                                    <input type="text" id="cc-acc-loc-1" class="dense-input w-2/3 trigger-sync" placeholder="Location / Details (e.g. L Radial)">
+                                </div>
+                                <!-- Slot 2 -->
+                                <div class="flex gap-2">
+                                    <select id="cc-acc-type-2" class="dense-input w-1/3 trigger-sync">
+                                        <option value="">Type...</option>
+                                        <option value="PIVC">PIVC</option>
+                                        <option value="CVC">CVC</option>
+                                        <option value="Art Line">Art Line</option>
+                                        <option value="PICC">PICC</option>
+                                        <option value="Vascath">Vascath</option>
+                                        <option value="IO">IO</option>
+                                    </select>
+                                    <input type="text" id="cc-acc-loc-2" class="dense-input w-2/3 trigger-sync" placeholder="Location / Details (e.g. RIJ Quad)">
+                                </div>
+                                <!-- Slot 3 -->
+                                <div class="flex gap-2">
+                                    <select id="cc-acc-type-3" class="dense-input w-1/3 trigger-sync">
+                                        <option value="">Type...</option>
+                                        <option value="PIVC">PIVC</option>
+                                        <option value="CVC">CVC</option>
+                                        <option value="Art Line">Art Line</option>
+                                        <option value="PICC">PICC</option>
+                                        <option value="Vascath">Vascath</option>
+                                        <option value="IO">IO</option>
+                                    </select>
+                                    <input type="text" id="cc-acc-loc-3" class="dense-input w-2/3 trigger-sync" placeholder="Location / Details">
+                                </div>
+                                <!-- Slot 4 -->
+                                <div class="flex gap-2">
+                                    <select id="cc-acc-type-4" class="dense-input w-1/3 trigger-sync">
+                                        <option value="">Type...</option>
+                                        <option value="PIVC">PIVC</option>
+                                        <option value="CVC">CVC</option>
+                                        <option value="Art Line">Art Line</option>
+                                        <option value="PICC">PICC</option>
+                                        <option value="Vascath">Vascath</option>
+                                        <option value="IO">IO</option>
+                                    </select>
+                                    <input type="text" id="cc-acc-loc-4" class="dense-input w-2/3 trigger-sync" placeholder="Location / Details">
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+                            <div class="border border-slate-200 rounded p-2 bg-pink-50/50">
+                                <label class="dense-label text-pink-700">Noradrenaline</label>
+                                <input type="number" step="0.01" id="cc-inf-norad" class="dense-input trigger-sync text-pink-700 font-bold" placeholder="mcg/min">
+                            </div>
+                            <div class="border border-slate-200 rounded p-2 bg-pink-50/50">
+                                <label class="dense-label text-pink-700">Adrenaline</label>
+                                <input type="number" step="0.01" id="cc-inf-adren" class="dense-input trigger-sync text-pink-700 font-bold" placeholder="mcg/min">
+                            </div>
+                            <div class="border border-slate-200 rounded p-2">
+                                <label class="dense-label text-pink-600">Vasopressin</label>
+                                <input type="number" step="0.5" id="cc-inf-vaso" class="dense-input trigger-sync" placeholder="U/hr">
+                            </div>
+                            <div class="border border-slate-300 rounded p-2 flex gap-2">
+                                <div class="w-1/2">
+                                    <label class="dense-label text-pink-600">Other Agent</label>
+                                    <select id="cc-inf-other-name" class="dense-input trigger-sync">
+                                        <option value="">Select...</option>
+                                        <option value="Milrinone">Milrinone</option>
+                                        <option value="Dobutamine">Dobutamine</option>
+                                        <option value="GTN">GTN</option>
+                                        <option value="Metaraminol">Metaraminol</option>
+                                        <option value="Isoprenaline">Isoprenaline</option>
+                                        <option value="Labetalol">Labetalol</option>
+                                    </select>
+                                </div>
+                                <div class="w-1/2">
+                                    <label class="dense-label text-pink-600">Dose/Rate</label>
+                                    <input type="text" id="cc-inf-other-dose" class="dense-input trigger-sync" placeholder="e.g. 5 mcg/min">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Neurology & Sedation -->
+                    <div class="mb-6">
+                        <h3 class="text-sm font-bold text-purple-700 uppercase mb-3 bg-purple-50 p-2 rounded">Neurology, Sedation & Paralytics</h3>
+                        
+                        <!-- GCS and Pupils -->
+                        <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-3 pb-3 border-b border-slate-200">
+                            <div>
+                                <label class="dense-label text-blue-600"><i class="fa-solid fa-link mr-1"></i>Pupils (L)</label>
+                                <div class="flex gap-1">
+                                    <input type="number" id="cc-pupil-l-size" class="dense-input w-1/2 trigger-sync" placeholder="mm">
+                                    <select id="cc-pupil-l-react" class="dense-input w-1/2 trigger-sync">
+                                        <option value="">+/-</option>
+                                        <option value="+">+</option>
+                                        <option value="-">-</option>
+                                        <option value="s">s</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div>
+                                <label class="dense-label text-blue-600"><i class="fa-solid fa-link mr-1"></i>Pupils (R)</label>
+                                <div class="flex gap-1">
+                                    <input type="number" id="cc-pupil-r-size" class="dense-input w-1/2 trigger-sync" placeholder="mm">
+                                    <select id="cc-pupil-r-react" class="dense-input w-1/2 trigger-sync">
+                                        <option value="">+/-</option>
+                                        <option value="+">+</option>
+                                        <option value="-">-</option>
+                                        <option value="s">s</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="col-span-2 flex gap-2">
+                                <div class="w-1/3">
+                                    <label class="dense-label text-blue-600"><i class="fa-solid fa-link mr-1"></i>GCS (E)</label>
+                                    <select id="cc-gcs-e" class="dense-input trigger-sync bg-blue-50" onchange="syncGCSFromTab3('E', this.value)">
+                                        <option value="4">4 Spont</option>
+                                        <option value="3">3 Voice</option>
+                                        <option value="2">2 Pain</option>
+                                        <option value="1">1 None</option>
+                                    </select>
+                                </div>
+                                <div class="w-1/3">
+                                    <label class="dense-label text-blue-600"><i class="fa-solid fa-link mr-1"></i>GCS (V)</label>
+                                    <select id="cc-gcs-v" class="dense-input trigger-sync bg-blue-50" onchange="syncGCSFromTab3('V', this.value)">
+                                        <option value="5">5 Orient</option>
+                                        <option value="4">4 Confus</option>
+                                        <option value="3">3 Words</option>
+                                        <option value="2">2 Sound</option>
+                                        <option value="1">1 None</option>
+                                        <option value="1T">1T Tube</option>
+                                    </select>
+                                </div>
+                                <div class="w-1/3">
+                                    <label class="dense-label text-blue-600"><i class="fa-solid fa-link mr-1"></i>GCS (M)</label>
+                                    <select id="cc-gcs-m" class="dense-input trigger-sync bg-blue-50" onchange="syncGCSFromTab3('M', this.value)">
+                                        <option value="6">6 Obeys</option>
+                                        <option value="5">5 Local</option>
+                                        <option value="4">4 Flex-N</option>
+                                        <option value="3">3 Flex-A</option>
+                                        <option value="2">2 Ext</option>
+                                        <option value="1">1 None</option>
+                                    </select>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Infusions -->
+                        <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
+                            <div class="col-span-2 md:col-span-1">
+                                <label class="dense-label">RASS Target / Score</label>
+                                <input type="text" id="cc-neuro-rass" class="dense-input trigger-sync" placeholder="-5 to +4">
+                            </div>
+                            <div>
+                                <label class="dense-label text-purple-600">Propofol (mg/hr)</label>
+                                <input type="number" id="cc-inf-prop" class="dense-input trigger-sync" placeholder="Dose">
+                            </div>
+                            <div>
+                                <label class="dense-label text-purple-600">Fentanyl (mcg/hr)</label>
+                                <input type="number" id="cc-inf-fent" class="dense-input trigger-sync" placeholder="Dose">
+                            </div>
+                            <div>
+                                <label class="dense-label text-purple-600">Midazolam (mg/hr)</label>
+                                <input type="number" id="cc-inf-midaz" class="dense-input trigger-sync" placeholder="Dose">
+                            </div>
+                            <div>
+                                <label class="dense-label text-purple-600">Ketamine (mg/hr)</label>
+                                <input type="number" id="cc-inf-ket" class="dense-input trigger-sync" placeholder="Dose">
+                            </div>
+                            
+                            <div>
+                                <label class="dense-label text-purple-600">Remifentanil (mcg/kg/min)</label>
+                                <input type="number" step="0.01" id="cc-inf-remi" class="dense-input trigger-sync" placeholder="Dose">
+                            </div>
+                            <div>
+                                <label class="dense-label text-purple-600">Dexmedetomidine (mcg/hr)</label>
+                                <input type="number" step="0.1" id="cc-inf-dex" class="dense-input trigger-sync" placeholder="Dose">
+                            </div>
+                            <div class="col-span-2 md:col-span-2 flex gap-2">
+                                <div class="w-1/2">
+                                    <label class="dense-label text-purple-600">Other Sedative</label>
+                                    <input type="text" id="cc-inf-sed-other-name" class="dense-input trigger-sync" placeholder="Name">
+                                </div>
+                                <div class="w-1/2">
+                                    <label class="dense-label text-purple-600">Dose/Rate</label>
+                                    <input type="text" id="cc-inf-sed-other-dose" class="dense-input trigger-sync" placeholder="e.g. 5 mg/hr">
+                                </div>
+                            </div>
+                            <div class="col-span-2 md:col-span-1">
+                                <label class="dense-label text-red-600">Rocuronium (mg/hr)</label>
+                                <input type="number" id="cc-inf-roc" class="dense-input trigger-sync" placeholder="Paralytic Dose">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Tubes & Drains -->
+                    <div>
+                        <h3 class="text-sm font-bold text-emerald-700 uppercase mb-3 bg-emerald-50 p-2 rounded">GI / GU / Drains</h3>
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                            <div>
+                                <label class="dense-label">Gastric Tube (NGT/OGT)</label>
+                                <input type="text" id="cc-tube-ng" class="dense-input trigger-sync" placeholder="Type & cm at lips">
+                            </div>
+                            <div>
+                                <label class="dense-label">Catheter (IDC) / Urine</label>
+                                <input type="text" id="cc-tube-idc" class="dense-input trigger-sync" placeholder="UOP last hr / Total">
+                            </div>
+                            <div>
+                                <label class="dense-label">Surgical Drains (ICC / Other)</label>
+                                <input type="text" id="cc-tube-drains" class="dense-input trigger-sync" placeholder="Location & output">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- NEW: Other Info Textarea -->
+                    <div class="mt-6 border-t border-slate-200 pt-6">
+                        <h3 class="text-sm font-bold text-slate-700 uppercase mb-3 bg-slate-100 p-2 rounded">Other Clinical Information / Notes</h3>
+                        <textarea id="cc-other-info" class="dense-input trigger-sync" rows="3" placeholder="Additional handover notes, specific positioning, family discussions, etc..."></textarea>
+                    </div>
+
+                </div>
+            </div>
+
+            <!-- TAB 4: Dashboard & Synthesis (REDESIGNED FLOWSHEET) -->
+            <div id="tab-dashboard" class="tab-content h-full">
+                <div class="bg-slate-900 p-6 rounded-xl shadow-lg border border-slate-700">
+                    
+                    <!-- Dashboard Header -->
+                    <div class="flex justify-between items-end border-b border-slate-700 pb-4 mb-6">
+                        <div>
+                            <p class="text-slate-400 font-bold uppercase tracking-widest text-xs flex items-center gap-3">
+                                Receiving Team Handover 
+                                <span id="sofa-badge" class="bg-purple-900 text-purple-200 border border-purple-700 px-2 py-0.5 rounded shadow">SOFA: --</span>
+                            </p>
+                            <h1 class="text-3xl font-bold text-white mt-1"><span id="out-age">--</span>yo <span id="out-sex">--</span>, <span id="out-wt">--</span>kg <span class="text-lg text-slate-400 font-normal ml-2" id="out-ht"></span></h1>
+                            <div class="mt-2 text-blue-300 text-sm" id="out-logistics">From: -- &rarr; To: -- | Priority: --</div>
+                        </div>
+                        <div class="text-right">
+                            <p class="text-orange-400 font-bold text-sm uppercase"><i class="fa-solid fa-triangle-exclamation mr-1"></i>Allergies</p>
+                            <p class="text-xl text-white font-semibold" id="out-alg">--</p>
+                        </div>
+                    </div>
+
+                    <!-- 12-Column Grid Layout -->
+                    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                        
+                        <!-- ROW 1: Prehospital & Primary Survey -->
+                        
+                        <!-- Col 1: IMIST-AMBO (Span 4) -->
+                        <div class="dash-card lg:col-span-4 flex flex-col border-blue-900">
+                            <h3 class="text-blue-400 font-bold mb-3 border-b border-slate-700 pb-1 flex items-center"><i class="fa-solid fa-list-ul mr-2"></i> IMIST-AMBO Synopsis</h3>
+                            
+                            <div class="mb-2"><span class="text-slate-400 text-sm">Diagnosis:</span> <span class="text-white font-bold ml-2 text-lg" id="out-diag">--</span></div>
+                            <div class="mb-2"><span class="text-slate-400 text-sm">Mech/Onset:</span> <span class="text-white font-medium ml-2" id="out-mech">--</span></div>
+                            <div class="mb-3">
+                                <span class="text-slate-400 text-sm block mb-1">Identified Injuries/Issues:</span> 
+                                <div id="out-injuries" class="flex flex-wrap gap-1">--</div>
+                            </div>
+                            
+                            <h3 class="text-orange-400 font-bold mt-auto pt-3 border-t border-slate-700 mb-2 text-sm">Background (AMBO)</h3>
+                            <div class="mb-1"><span class="text-slate-400 text-sm">Hx:</span> <span class="text-white text-sm ml-2" id="out-bg">--</span></div>
+                            <div class="mb-1"><span class="text-slate-400 text-sm">Meds:</span> <span class="text-white text-sm ml-2" id="out-meds">--</span></div>
+                            <div><span class="text-slate-400 text-sm">Other:</span> <span class="text-orange-200 text-sm ml-2" id="out-other">--</span></div>
+                        </div>
+
+                        <!-- Col 2: Primary Survey (Span 4) -->
+                        <div class="dash-card lg:col-span-4 flex flex-col border-red-900">
+                            <h3 class="text-red-400 font-bold mb-3 border-b border-slate-700 pb-1 flex items-center"><i class="fa-solid fa-user-doctor mr-2"></i> &lt;C&gt;ABCDE Survey</h3>
+                            
+                            <table class="w-full text-sm text-left">
+                                <tbody>
+                                    <tr class="border-b border-slate-700/50"><td class="py-1.5 text-slate-400 w-1/4">&lt;C&gt; Catastroph:</td><td class="py-1.5 text-red-400 font-bold" id="out-c-haem">--</td></tr>
+                                    <tr class="border-b border-slate-700/50"><td class="py-1.5 text-slate-400">A Airway:</td><td class="py-1.5 text-white font-bold" id="out-aw">--</td></tr>
+                                    <tr class="border-b border-slate-700/50"><td class="py-1.5 text-slate-400">B Breathing:</td><td class="py-1.5 text-white" id="out-breath">--</td></tr>
+                                    <tr class="border-b border-slate-700/50"><td class="py-1.5 text-slate-400">C Circulation:</td><td class="py-1.5 text-white" id="out-circ">--</td></tr>
+                                    <tr class="border-b border-slate-700/50"><td class="py-1.5 text-slate-400">D Disability:</td><td class="py-1.5 text-yellow-400 font-bold" id="out-gcs">--</td></tr>
+                                    <tr><td class="py-1.5 text-slate-400">E Exposure:</td><td class="py-1.5 text-orange-300" id="out-temp">--</td></tr>
+                                </tbody>
+                            </table>
+                            <div class="mt-3 text-sm text-slate-300 pt-2 border-t border-slate-700"><span class="text-slate-500">Prehospital Rx:</span> <span id="out-tx" class="italic">--</span></div>
+                        </div>
+
+                        <!-- Col 3: Vitals Chart (Span 4) -->
+                        <div class="dash-card lg:col-span-4 flex flex-col border-slate-600">
+                            <div class="flex justify-between items-center mb-2 border-b border-slate-700 pb-1">
+                                <h3 class="text-slate-300 font-bold flex items-center text-sm"><i class="fa-solid fa-chart-line mr-2"></i> Vitals Trend</h3>
+                                <div class="text-xs bg-slate-800 px-2 py-1 rounded text-slate-400" id="out-latest-time">Latest: --</div>
+                            </div>
+                            
+                            <div class="grid grid-cols-4 gap-2 mb-3 text-center">
+                                <div class="bg-slate-800 rounded p-1"><div class="text-[0.65rem] text-slate-400 uppercase">HR</div><div class="text-blue-400 font-bold text-lg leading-none mt-1" id="out-latest-hr">--</div></div>
+                                <div class="bg-slate-800 rounded p-1"><div class="text-[0.65rem] text-slate-400 uppercase">BP</div><div class="text-red-400 font-bold text-lg leading-none mt-1" id="out-latest-bp">--/--</div></div>
+                                <div class="bg-slate-800 rounded p-1"><div class="text-[0.65rem] text-slate-400 uppercase">SpO2</div><div class="text-emerald-400 font-bold text-lg leading-none mt-1" id="out-latest-spo2">--</div></div>
+                                <div class="bg-slate-800 rounded p-1"><div class="text-[0.65rem] text-slate-400 uppercase">EtCO2</div><div class="text-purple-400 font-bold text-lg leading-none mt-1" id="out-latest-etco2">--</div></div>
+                            </div>
+
+                            <div class="relative flex-1 w-full min-h-[120px]">
+                                <canvas id="vitalsChart"></canvas>
+                            </div>
+                        </div>
+
+                        <!-- ROW 2: Critical Care Details -->
+                        <div class="lg:col-span-12 mt-2">
+                            <h2 class="text-lg font-bold text-teal-400 border-b border-teal-900 pb-1"><i class="fa-solid fa-bed-pulse mr-2"></i> Intensive Care Flowsheet Summary</h2>
+                        </div>
+
+                        <!-- ICU Col 1: Airway & Resp (Span 3) -->
+                        <div class="dash-card lg:col-span-3 border-teal-900 bg-slate-800/50 flex flex-col">
+                            <div class="text-xs font-bold text-blue-400 uppercase tracking-widest mb-3 border-b border-slate-700 pb-1">Airway & Ventilation</div>
+                            
+                            <div class="text-sm mb-3">
+                                <div class="text-slate-400 mb-1">Device: <span class="text-white font-medium" id="db-aw-det">--</span></div>
+                                <div class="bg-slate-900 p-2 rounded border border-slate-700 mt-2">
+                                    <div class="text-xs text-slate-400 mb-1 border-b border-slate-700 pb-1">Ventilator Settings</div>
+                                    <div class="grid grid-cols-2 gap-x-2 gap-y-1 text-sm">
+                                        <div class="text-slate-400">Mode: <span class="text-white" id="db-vent-mode">--</span></div>
+                                        <div class="text-slate-400">FiO2: <span class="text-white" id="db-vent-fio2">--</span></div>
+                                        <div class="text-slate-400">PEEP: <span class="text-white" id="db-vent-peep">--</span></div>
+                                        <div class="text-slate-400">Vt: <span class="text-white" id="db-vent-vt">--</span></div>
+                                        <div class="text-slate-400">RR: <span class="text-white" id="db-vent-rr">--</span></div>
+                                        <div class="text-slate-400">PIP: <span class="text-white" id="db-vent-pip">--</span></div>
+                                    </div>
+                                </div>
+                            </div>
+                            
+                            <div class="mt-auto">
+                                <div class="text-xs text-red-400 font-bold mb-1 border-b border-slate-700 pb-1">Latest ABG/VBG</div>
+                                <div class="grid grid-cols-3 gap-x-2 gap-y-1 text-xs">
+                                    <div class="text-slate-400">pH: <span class="text-white" id="db-abg-ph">--</span></div>
+                                    <div class="text-slate-400">pCO2: <span class="text-white" id="db-abg-pco2">--</span></div>
+                                    <div class="text-slate-400">pO2: <span class="text-white" id="db-abg-po2">--</span></div>
+                                    <div class="text-slate-400">Lac: <span class="text-white" id="db-abg-lac">--</span></div>
+                                    <div class="text-slate-400">BE: <span class="text-white" id="db-abg-be">--</span></div>
+                                    <div class="text-slate-400">HCO3: <span class="text-white" id="db-abg-hco3">--</span></div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- ICU Col 2: CVS & Lines (Span 3) -->
+                        <div class="dash-card lg:col-span-3 border-teal-900 bg-slate-800/50 flex flex-col">
+                            <div class="text-xs font-bold text-pink-400 uppercase tracking-widest mb-3 border-b border-slate-700 pb-1">Cardiovascular & Access</div>
+                            
+                            <div class="grid grid-cols-2 gap-2 text-sm mb-3">
+                                <div class="text-slate-400">Rhythm: <span class="text-white" id="db-cvs-rhythm">--</span></div>
+                                <div class="text-slate-400">Target MAP: <span class="text-pink-300 font-bold" id="db-cvs-map">--</span></div>
+                            </div>
+
+                            <div class="mb-3">
+                                <div class="text-xs text-slate-400 mb-1 border-b border-slate-700 pb-1">Vascular Access</div>
+                                <div id="db-access-list" class="text-sm text-slate-200 space-y-1">--</div>
+                            </div>
+
+                            <div class="mt-auto bg-slate-900 p-2 rounded border border-pink-900/50">
+                                <div class="text-xs text-pink-400 font-bold mb-1 border-b border-slate-700 pb-1">Vasoactives / Inotropes</div>
+                                <div id="db-pressors-list" class="text-sm space-y-1">
+                                    <span class="text-slate-500 italic">None Active</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- ICU Col 3: Neuro & Sedation (Span 3) -->
+                        <div class="dash-card lg:col-span-3 border-teal-900 bg-slate-800/50 flex flex-col">
+                            <div class="text-xs font-bold text-purple-400 uppercase tracking-widest mb-3 border-b border-slate-700 pb-1">Neurology & Sedation</div>
+                            
+                            <div class="grid grid-cols-2 gap-2 text-sm mb-3 bg-slate-900 p-2 rounded border border-slate-700">
+                                <div class="text-slate-400">GCS: <span class="text-yellow-400 font-bold" id="db-neuro-gcs">--</span></div>
+                                <div class="text-slate-400">RASS: <span class="text-purple-300 font-bold" id="db-neuro-rass">--</span></div>
+                                <div class="text-slate-400 col-span-2">Pupils: <span class="text-white" id="db-neuro-pupils">--</span></div>
+                            </div>
+
+                            <div class="mt-auto bg-slate-900 p-2 rounded border border-purple-900/50">
+                                <div class="text-xs text-purple-400 font-bold mb-1 border-b border-slate-700 pb-1">Sedation & Paralysis Infusions</div>
+                                <div id="db-sedation-list" class="text-sm space-y-1">
+                                    <span class="text-slate-500 italic">None Active</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- ICU Col 4: Fluids, Labs, Drains (Span 3) -->
+                        <div class="dash-card lg:col-span-3 border-teal-900 bg-slate-800/50 flex flex-col">
+                            <div class="text-xs font-bold text-emerald-400 uppercase tracking-widest mb-3 border-b border-slate-700 pb-1">Fluids, Labs & Tubes</div>
+                            
+                            <!-- Massive Transfusion -->
+                            <div class="grid grid-cols-3 gap-2 text-center mb-3 bg-slate-900 p-1.5 rounded border border-slate-700">
+                                <div><div class="text-[0.6rem] text-slate-400 uppercase">PRBC</div><div class="text-red-400 font-bold" id="db-fluids-prbc">0</div></div>
+                                <div><div class="text-[0.6rem] text-slate-400 uppercase">FFP</div><div class="text-yellow-400 font-bold" id="db-fluids-ffp">0</div></div>
+                                <div><div class="text-[0.6rem] text-slate-400 uppercase">Crys(L)</div><div class="text-blue-400 font-bold" id="db-fluids-crys">0</div></div>
+                            </div>
+
+                            <div class="mb-3">
+                                <div class="text-xs text-indigo-400 font-bold mb-1 border-b border-slate-700 pb-1">Recent Labs</div>
+                                <div class="grid grid-cols-3 gap-x-2 gap-y-1 text-xs">
+                                    <div class="text-slate-400">Hb: <span class="text-white" id="db-lab-hb">--</span></div>
+                                    <div class="text-slate-400">Plt: <span class="text-white" id="db-lab-plt">--</span></div>
+                                    <div class="text-slate-400">Cr: <span class="text-white" id="db-lab-cr">--</span></div>
+                                    <div class="text-slate-400">Glu: <span class="text-white" id="db-lab-glu">--</span></div>
+                                    <div class="text-slate-400">K+: <span class="text-white" id="db-lab-k">--</span></div>
+                                    <div class="text-slate-400">Bili: <span class="text-white" id="db-lab-bili">--</span></div>
+                                </div>
+                            </div>
+
+                            <div class="mb-3">
+                                <div class="text-xs text-emerald-400 font-bold mb-1 border-b border-slate-700 pb-1">Tubes & Drains</div>
+                                <div id="db-tubes-list" class="text-sm text-slate-200 space-y-1">--</div>
+                            </div>
+
+                            <div class="mt-auto">
+                                <div class="text-xs text-slate-400 font-bold mb-1 border-b border-slate-700 pb-1">Clinical Notes</div>
+                                <div class="text-xs text-slate-300 italic" id="db-notes">--</div>
+                            </div>
+                        </div>
+
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </main>
+
+    <!-- Persistent clinical safety disclaimer (always visible, mirrors CONFIG.disclaimer) -->
+    <footer class="shrink-0 bg-slate-900 text-slate-400 text-[10px] sm:text-xs leading-snug px-4 py-1.5 flex items-center justify-center gap-2 text-center border-t border-slate-700">
+        <i class="fa-solid fa-triangle-exclamation text-amber-400 shrink-0" aria-hidden="true"></i>
+        <span id="app-disclaimer">Template for demonstration &amp; education only. Not a medical device and not clinically validated. Do not enter patient-identifiable data.</span>
+    </footer>
+
+    <!-- Injury Modal -->
+    <div id="injury-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm hidden flex items-center justify-center z-50 p-4">
+        <div class="bg-white rounded-xl shadow-2xl w-full max-w-sm overflow-hidden transform scale-95 transition-transform" id="injury-modal-content">
+            <div class="bg-blue-600 p-4">
+                <h3 class="text-white font-bold text-lg" id="modal-part-title">Add Injury</h3>
+            </div>
+            <div class="p-4 space-y-2 h-64 overflow-y-auto" id="modal-options">
+                <!-- Injected via JS -->
+            </div>
+            <div class="p-4 bg-slate-50 border-t flex justify-end">
+                <button onclick="closeModal()" class="px-4 py-2 text-slate-600 font-bold rounded hover:bg-slate-200">Cancel</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- CritKit: hidden host for the printable / PDF handover summary -->
+    <div id="print-view" aria-hidden="true"></div>
+
+    <!-- Service Worker registration (file SW for real deployments; inline blob fallback for sandboxed/file:// contexts) -->
+    <script>
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('./sw.js').catch(() => {
+                    try {
+                        const swCode = "self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>clients.claim());self.addEventListener('fetch',e=>{e.respondWith(fetch(e.request).catch(()=>caches.match(e.request)));});";
+                        const blob = new Blob([swCode], {type: 'application/javascript'});
+                        navigator.serviceWorker.register(URL.createObjectURL(blob));
+                    } catch (err) { /* SW unavailable in this context */ }
+                });
+            });
+        }
+    </script>
+
+    <script>
+        /* =====================================================================
+           CritKit — configuration
+           Rebrand the entire app from this one block: name, badge, storage key,
+           and the clinical disclaimer printed on every PDF / printout.
+           ===================================================================== */
+        const CONFIG = {
+            appName: 'CritKit',
+            badge: 'Clinical Handover',
+            storageKey: 'critkit_handover_v1',
+            demoFlag: 'critkit_demo',
+            version: '2.0.0',
+            disclaimer: 'Template for demonstration & education only. Not a medical device and not clinically validated. Do not enter patient-identifiable data. Always verify clinical values independently.'
+        };
+        const STORAGE_KEY = CONFIG.storageKey;
+        const BACKUP_KEY = CONFIG.storageKey + '_backup';
+
+        // State Management
+        let appState = {
+            injuries: [],
+            bgToggles: [],
+            vitalsLog: []
+        };
+        let vitalsChartInstance = null;
+
+        // Initialize App
+        document.addEventListener('DOMContentLoaded', () => {
+            applyBranding();
+            applyA11yLabels();
+            try { var _a11yT; new MutationObserver(function () { clearTimeout(_a11yT); _a11yT = setTimeout(applyA11yLabels, 150); }).observe(document.body, { childList: true, subtree: true }); } catch (e) {}
+            loadState();
+            setupTabs();
+            setupSyncTriggers();
+            initAutoMAP();
+            initTwoWaySyncs();
+            updateDashboard();
+            initializeGCSToggles(); // ensures sync between Tab 2 and Tab 3 GCS
+            renderVitalsTable();
+            showUndo(); // Check if backup exists to show undo button
+            checkDemoParam(); // CritKit: show banner / auto-load demo via ?demo=1
+            
+            // Close dropdown if clicked outside
+            document.addEventListener('click', function(event) {
+                const menu = document.getElementById('more-menu');
+                const trigger = document.getElementById('menu-trigger');
+                if (menu && !menu.classList.contains('hidden') && !menu.contains(event.target) && !trigger.contains(event.target)) {
+                    menu.classList.add('hidden');
+                }
+            });
+        });
+        
+        function toggleMenu() {
+            document.getElementById('more-menu').classList.toggle('hidden');
+        }
+
+        // Two Way Data Binding setup (for elements spread across tabs that represent the exact same variable)
+        function bindTwoWay(id1, id2) {
+            const el1 = document.getElementById(id1);
+            const el2 = document.getElementById(id2);
+            if (!el1 || !el2) return;
+            
+            el1.addEventListener('input', (e) => { 
+                el2.value = e.target.value; 
+                triggerSave();
+            });
+            el2.addEventListener('input', (e) => { 
+                el1.value = e.target.value; 
+                triggerSave();
+            });
+        }
+
+        function initTwoWaySyncs() {
+            bindTwoWay('ps-d-glu', 'cc-lab-glu');
+            bindTwoWay('ps-pupil-l-size', 'cc-pupil-l-size');
+            bindTwoWay('ps-pupil-l-react', 'cc-pupil-l-react');
+            bindTwoWay('ps-pupil-r-size', 'cc-pupil-r-size');
+            bindTwoWay('ps-pupil-r-react', 'cc-pupil-r-react');
+        }
+
+        // Auto Calculate MAP from SBP/DBP
+        function initAutoMAP() {
+            const sysInput = document.getElementById('in-signs-sys');
+            const diaInput = document.getElementById('in-signs-dia');
+            const updateMap = () => {
+                let sys = parseFloat(sysInput.value);
+                let dia = parseFloat(diaInput.value);
+                let mapDisplay = document.getElementById('map-display');
+                if(!isNaN(sys) && !isNaN(dia) && dia > 0) {
+                    let map = Math.round((sys + 2 * dia) / 3);
+                    if(mapDisplay) mapDisplay.innerText = `MAP: ${map}`;
+                    // Only auto-fill target MAP in tab 3 if empty
+                    const ccMap = document.getElementById('cc-cv-map');
+                    if(ccMap && !ccMap.value) { ccMap.value = map; triggerSave(); }
+                } else {
+                    if(mapDisplay) mapDisplay.innerText = `MAP: --`;
+                }
+            };
+            if(sysInput) sysInput.addEventListener('input', updateMap);
+            if(diaInput) diaInput.addEventListener('input', updateMap);
+        }
+
+        // Vitals Log
+        function addVitalsRow() {
+            const timeStr = new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+            appState.vitalsLog.push({ id: Date.now(), time: timeStr, hr: '', sys: '', dia: '', spo2: '', etco2: '', gcs: '', temp: '' });
+            renderVitalsTable();
+            triggerSave();
+        }
+
+        function removeVitalsRow(id) {
+            appState.vitalsLog = appState.vitalsLog.filter(v => v.id !== id);
+            renderVitalsTable();
+            triggerSave();
+        }
+
+        function updateVitalsLog(id, field, value) {
+            const index = appState.vitalsLog.findIndex(v => v.id === id);
+            if (index > -1) {
+                appState.vitalsLog[index][field] = value;
+                triggerSave(); // Will update chart
+            }
+        }
+
+        function renderVitalsTable() {
+            const tbody = document.getElementById('vitals-log-body');
+            if (!tbody) return;
+            tbody.innerHTML = '';
+            appState.vitalsLog.forEach(v => {
+                tbody.innerHTML += `
+                    <tr class="border-b border-slate-200 bg-white">
+                        <td class="p-1"><input type="time" aria-label="Time" value="${v.time}" onchange="updateVitalsLog(${v.id}, 'time', this.value)" class="dense-input w-24"></td>
+                        <td class="p-1"><input type="number" aria-label="Heart rate (bpm)" placeholder="bpm" value="${v.hr}" oninput="updateVitalsLog(${v.id}, 'hr', this.value)" class="dense-input w-14"></td>
+                        <td class="p-1 flex items-center">
+                            <input type="number" aria-label="Systolic blood pressure" placeholder="Sys" value="${v.sys}" oninput="updateVitalsLog(${v.id}, 'sys', this.value)" class="dense-input w-12 text-right">
+                            <span class="mx-1 text-slate-400">/</span>
+                            <input type="number" aria-label="Diastolic blood pressure" placeholder="Dia" value="${v.dia}" oninput="updateVitalsLog(${v.id}, 'dia', this.value)" class="dense-input w-12">
+                        </td>
+                        <td class="p-1"><input type="number" aria-label="SpO2 (%)" placeholder="%" value="${v.spo2}" oninput="updateVitalsLog(${v.id}, 'spo2', this.value)" class="dense-input w-14 text-blue-600"></td>
+                        <td class="p-1"><input type="number" aria-label="EtCO2" placeholder="kPa/mmHg" value="${v.etco2 || ''}" oninput="updateVitalsLog(${v.id}, 'etco2', this.value)" class="dense-input w-16 text-purple-600"></td>
+                        <td class="p-1"><input type="text" aria-label="GCS" placeholder="1-15" value="${v.gcs || ''}" oninput="updateVitalsLog(${v.id}, 'gcs', this.value)" class="dense-input w-12 text-center"></td>
+                        <td class="p-1"><input type="number" step="0.1" aria-label="Temperature (°C)" placeholder="°C" value="${v.temp || ''}" oninput="updateVitalsLog(${v.id}, 'temp', this.value)" class="dense-input w-14 text-orange-600"></td>
+                        <td class="p-1 text-center"><button onclick="removeVitalsRow(${v.id})" aria-label="Remove timepoint" class="text-red-400 hover:text-red-600"><i class="fa-solid fa-trash"></i></button></td>
+                    </tr>
+                `;
+            });
+            const dataInput = document.getElementById('vitals-log-data');
+            if (dataInput) dataInput.value = JSON.stringify(appState.vitalsLog);
+        }
+
+        function renderVitalsChart() {
+            const ctxEl = document.getElementById('vitalsChart');
+            if (!ctxEl) return;
+            if (appState.vitalsLog.length === 0) {
+                if (vitalsChartInstance) vitalsChartInstance.destroy();
+                return;
+            }
+
+            const ctx = ctxEl.getContext('2d');
+            
+            // Extract data safely
+            const labels = appState.vitalsLog.map(v => v.time || '?');
+            const hrData = appState.vitalsLog.map(v => parseFloat(v.hr) || null);
+            const sysData = appState.vitalsLog.map(v => parseFloat(v.sys) || null);
+            const diaData = appState.vitalsLog.map(v => parseFloat(v.dia) || null);
+            const spo2Data = appState.vitalsLog.map(v => parseFloat(v.spo2) || null);
+            const etco2Data = appState.vitalsLog.map(v => parseFloat(v.etco2) || null);
+
+            if (vitalsChartInstance) { vitalsChartInstance.destroy(); }
+            
+            Chart.defaults.color = '#94a3b8';
+            Chart.defaults.font.family = 'Inter';
+
+            vitalsChartInstance = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: labels,
+                    datasets: [
+                        { label: 'HR', data: hrData, borderColor: '#3b82f6', backgroundColor: '#3b82f6', tension: 0.3, pointRadius: 4 },
+                        { label: 'SBP', data: sysData, borderColor: '#f43f5e', backgroundColor: '#f43f5e', tension: 0.3, pointRadius: 4, borderDash: [5, 5] },
+                        { label: 'DBP', data: diaData, borderColor: '#fb923c', backgroundColor: '#fb923c', tension: 0.3, pointRadius: 4, borderDash: [5, 5] },
+                        { label: 'SpO2', data: spo2Data, borderColor: '#10b981', backgroundColor: '#10b981', tension: 0.3, pointRadius: 4, yAxisID: 'y1' },
+                        { label: 'EtCO2', data: etco2Data, borderColor: '#8b5cf6', backgroundColor: '#8b5cf6', tension: 0.3, pointRadius: 4 }
+                    ]
+                },
+                options: {
+                    responsive: true, maintainAspectRatio: false,
+                    plugins: { legend: { display: true, position: 'top', labels: { boxWidth: 10, font: { size: 10 } } } },
+                    scales: {
+                        x: { grid: { color: '#334155' } },
+                        y: { position: 'left', grid: { color: '#334155' }, suggestedMin: 40, suggestedMax: 160 },
+                        y1: { position: 'right', suggestedMin: 85, max: 100, grid: { drawOnChartArea: false } }
+                    }
+                }
+            });
+        }
+
+        // Calculate SOFA Score
+        function calculateSOFA() {
+            let score = 0;
+            
+            const po2El = document.getElementById('cc-abg-po2');
+            const fio2El = document.getElementById('cc-v-fio2');
+            const modeEl = document.getElementById('cc-v-mode');
+            if (!po2El || !fio2El || !modeEl) return 0;
+
+            // 1. Respiratory (PaO2/FiO2 ratio)
+            let po2 = parseFloat(po2El.value); 
+            let fio2_val = parseFloat(fio2El.value);
+            let fio2 = (fio2_val > 1) ? fio2_val / 100 : (fio2_val || 0.21);
+            let ventMode = modeEl.value;
+            let vent = ventMode && !['HFNC', 'Off', 'Native'].includes(ventMode);
+
+            if (!isNaN(po2) && fio2 > 0) {
+                let pf_ratio = po2 / fio2;
+                if (pf_ratio < 100 && vent) score += 4;
+                else if (pf_ratio < 200 && vent) score += 3;
+                else if (pf_ratio < 300) score += 2;
+                else if (pf_ratio < 400) score += 1;
+            }
+
+            // 2. Coagulation (Platelets x10^9/L)
+            let plt = parseFloat(document.getElementById('cc-lab-plt')?.value);
+            if (!isNaN(plt)) {
+                if (plt < 20) score += 4;
+                else if (plt < 50) score += 3;
+                else if (plt < 100) score += 2;
+                else if (plt < 150) score += 1;
+            }
+
+            // 3. Liver (Bilirubin umol/L)
+            let bili = parseFloat(document.getElementById('cc-lab-bili')?.value);
+            if (!isNaN(bili)) {
+                if (bili > 204) score += 4;
+                else if (bili >= 102) score += 3;
+                else if (bili >= 33) score += 2;
+                else if (bili >= 20) score += 1;
+            }
+
+            // 4. Cardiovascular (MAP & Vasopressors in mcg/min needs converting to mcg/kg/min for standard SOFA)
+            let mapInput = parseFloat(document.getElementById('cc-cv-map')?.value);
+            let sys = parseFloat(document.getElementById('in-signs-sys')?.value);
+            let dia = parseFloat(document.getElementById('in-signs-dia')?.value);
+            let calcMap = (!isNaN(sys) && !isNaN(dia)) ? (sys + 2*dia)/3 : NaN;
+            let map = !isNaN(mapInput) ? mapInput : calcMap;
+
+            let wt = parseFloat(document.getElementById('in-weight')?.value) || 80;
+            let noradRate = parseFloat(document.getElementById('cc-inf-norad')?.value) || 0;
+            let adrenRate = parseFloat(document.getElementById('cc-inf-adren')?.value) || 0;
+            let noradDoseKg = noradRate / wt;
+            let adrenDoseKg = adrenRate / wt;
+            
+            if (noradDoseKg > 0.1 || adrenDoseKg > 0.1) score += 4;
+            else if (noradDoseKg > 0 || adrenDoseKg > 0) score += 3; 
+            else if (!isNaN(map) && map < 70) score += 1;
+
+            // 5. CNS (GCS)
+            let e = parseInt(document.getElementById('gcs-e')?.value) || 4;
+            let v = document.getElementById('gcs-v')?.value === '1T' ? 1 : parseInt(document.getElementById('gcs-v')?.value) || 5;
+            let m = parseInt(document.getElementById('gcs-m')?.value) || 6;
+            let gcs = e + v + m;
+            
+            if (gcs < 6) score += 4;
+            else if (gcs <= 9) score += 3;
+            else if (gcs <= 12) score += 2;
+            else if (gcs <= 14) score += 1;
+
+            // 6. Renal (Creatinine umol/L)
+            let cr = parseFloat(document.getElementById('cc-lab-cr')?.value);
+            if (!isNaN(cr)) {
+                if (cr > 440) score += 4;
+                else if (cr >= 300) score += 3;
+                else if (cr >= 171) score += 2;
+                else if (cr >= 110) score += 1;
+            }
+
+            return score;
+        }
+
+        // 1. Tab Navigation
+        function setupTabs() {
+            const btns = document.querySelectorAll('.tab-btn');
+            const contents = document.querySelectorAll('.tab-content');
+            btns.forEach(btn => {
+                btn.addEventListener('click', () => {
+                    btns.forEach(b => {
+                        b.classList.remove('active', 'border-blue-500', 'border-orange-500', 'text-white', 'text-orange-300');
+                        b.classList.add(b.dataset.target === 'tab-dashboard' ? 'text-orange-400' : 'text-slate-400');
+                    });
+                    contents.forEach(c => c.classList.remove('active'));
+                    
+                    if (btn.dataset.target === 'tab-dashboard') {
+                        btn.classList.add('active', 'border-orange-500', 'text-orange-300');
+                        // Render chart when dashboard is shown
+                        if(appState.vitalsLog.length > 0) renderVitalsChart();
+                    } else {
+                        btn.classList.add('active', 'border-blue-500', 'text-white');
+                    }
+                    document.getElementById(btn.dataset.target).classList.add('active');
+                });
+            });
+        }
+
+        // 2. Liminal Pause Logic (Deprecated but kept for potential future use)
+        function unlockAmbo() {
+            const lb = document.getElementById('liminal-barrier');
+            const ambo = document.getElementById('ambo-section');
+            if (lb) lb.classList.add('hidden');
+            if (ambo) {
+                ambo.classList.remove('ambo-locked');
+                ambo.classList.add('ambo-unlocked');
+                setTimeout(() => { ambo.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 100);
+            }
+        }
+
+        // 3. Touch Toggles & Steppers Logic
+        function setToggle(inputId, val, btnEl) {
+            const el = document.getElementById(inputId);
+            if (!el) return;
+            el.value = val;
+            const siblings = btnEl.parentElement.querySelectorAll('.touch-btn');
+            siblings.forEach(b => b.classList.remove('active'));
+            btnEl.classList.add('active');
+            triggerSave();
+        }
+
+        function toggleMulti(inputId, val, btnEl) {
+            btnEl.classList.toggle('active');
+            const container = btnEl.parentElement;
+            const actives = Array.from(container.querySelectorAll('.active')).map(b => b.innerText);
+            const inputEl = document.getElementById(inputId + '-data');
+            if (inputEl) inputEl.value = actives.join(', ');
+            triggerSave();
+        }
+
+        function stepVal(inputId, stepAmount, decimal = 0) {
+            const input = document.getElementById(inputId);
+            if (!input) return;
+            let current = parseFloat(input.value) || 0;
+            current += stepAmount;
+            if(current < 0) current = 0;
+            const finalVal = decimal ? current.toFixed(1) : Math.round(current);
+            input.value = finalVal;
+            
+            // Bi-directional link check for weight (Tab 1 -> Tab 3)
+            if (inputId === 'in-weight') {
+                const ccWeight = document.getElementById('cc-weight');
+                if (ccWeight) ccWeight.value = finalVal;
+            }
+            
+            triggerSave();
+        }
+
+        function stepBoundedVal(inputId, stepAmount, minVal, maxVal, decimal = 0) {
+            const input = document.getElementById(inputId);
+            if (!input) return;
+            let current = parseFloat(input.value) || 0;
+            current += stepAmount;
+            if(current < minVal) current = minVal;
+            if(current > maxVal) current = maxVal;
+            input.value = decimal ? current.toFixed(decimal) : Math.round(current);
+            triggerSave();
+        }
+
+        // Weight Sync Tab 3 -> Tab 1
+        function syncWeightFromTab3(val) {
+            const inWeight = document.getElementById('in-weight');
+            if (inWeight) inWeight.value = val;
+            triggerSave();
+        }
+
+        // 4. GCS Calculator Logic & Two-Way Sync
+        function setGCS(type, val, btnEl) {
+            const el = document.getElementById(`gcs-${type.toLowerCase()}`);
+            if (!el) return;
+            el.value = val;
+            
+            // Sync to Tab 3 select
+            const selectEl = document.getElementById(`cc-gcs-${type.toLowerCase()}`);
+            if (selectEl) selectEl.value = val;
+
+            const siblings = btnEl.parentElement.querySelectorAll('.touch-btn');
+            siblings.forEach(b => b.classList.remove('active', 'bg-blue-500', 'text-white'));
+            btnEl.classList.add('active', 'bg-blue-500', 'text-white');
+            calculateGCS();
+            triggerSave();
+        }
+
+        function syncGCSFromTab3(type, val) {
+            // Set underlying hidden input
+            const el = document.getElementById(`gcs-${type.toLowerCase()}`);
+            if (el) el.value = val;
+            // Repaint Tab 2 buttons based on new values
+            initializeGCSToggles();
+            triggerSave();
+        }
+
+        function calculateGCS() {
+            const eEl = document.getElementById('gcs-e');
+            const vEl = document.getElementById('gcs-v');
+            const mEl = document.getElementById('gcs-m');
+            
+            if (!eEl || !vEl || !mEl) return;
+
+            const e = parseInt(eEl.value) || 0;
+            const vVal = vEl.value;
+            const v = parseInt(vVal) || 0; 
+            const m = parseInt(mEl.value) || 0;
+            
+            let total = e + v + m;
+            let display = `GCS ${total}${vVal === '1T' ? 'T' : ''}`;
+            
+            const el = document.getElementById('gcs-display');
+            if (el) el.innerText = display;
+            
+            const el2 = document.getElementById('gcs-display-2');
+            if (el2) el2.innerText = display;
+            
+            const classString = 'text-xl font-bold px-3 rounded-lg border ';
+            let finalClass = '';
+            if(total <= 8) finalClass = classString + 'bg-red-100 text-red-800 border-red-300';
+            else if(total <= 12) finalClass = classString + 'bg-yellow-100 text-yellow-800 border-yellow-300';
+            else finalClass = classString + 'bg-green-100 text-green-800 border-green-300';
+
+            if(el) el.className = finalClass;
+            if(el2) el2.className = finalClass;
+        }
+
+        function initializeGCSToggles() {
+            ['e', 'v', 'm'].forEach(type => {
+                const el = document.getElementById(`gcs-${type}`);
+                if (!el) return;
+                const val = el.value;
+                
+                // Keep Tab 3 synced on load
+                const selectEl = document.getElementById(`cc-gcs-${type}`);
+                if (selectEl) selectEl.value = val;
+
+                const queryVal = val === '1T' ? "'1T'" : val;
+                
+                // Note: Need to update buttons in BOTH Tab 2's GCS section AND anywhere else if copied
+                const allBtns = document.querySelectorAll(`button[onclick*="setGCS('${type.toUpperCase()}', ${queryVal}"]`);
+                allBtns.forEach(btn => {
+                     const siblings = btn.parentElement.querySelectorAll('.touch-btn');
+                     siblings.forEach(b => b.classList.remove('active', 'bg-blue-500', 'text-white'));
+                     btn.classList.add('active', 'bg-blue-500', 'text-white');
+                });
+            });
+            calculateGCS();
+        }
+
+        // 5. Body Map Interactive Logic
+        let currentPart = '';
+        const injuryOptions = ['Laceration', 'Suspected Fracture', 'Gunshot / Penetrating', 'Burn', 'Amputation', 'Abrasion / Bruise', 'Rash', 'Erythema', 'Lesion'];
+
+        function openInjuryModal(partName) {
+            currentPart = partName;
+            document.getElementById('modal-part-title').innerText = `Injury: ${partName}`;
+            const optsContainer = document.getElementById('modal-options');
+            if (!optsContainer) return;
+            optsContainer.innerHTML = '';
+            injuryOptions.forEach(opt => {
+                optsContainer.innerHTML += `<button onclick="addInjury('${opt}')" class="w-full text-left p-3 rounded-lg border border-slate-200 hover:bg-blue-50 hover:border-blue-300 font-medium text-slate-700 transition">${opt}</button>`;
+            });
+            const modal = document.getElementById('injury-modal');
+            const content = document.getElementById('injury-modal-content');
+            if (modal && content) {
+                modal.classList.remove('hidden');
+                setTimeout(() => content.classList.replace('scale-95', 'scale-100'), 10);
+            }
+        }
+
+        function closeModal() {
+            const modal = document.getElementById('injury-modal');
+            const content = document.getElementById('injury-modal-content');
+            if (modal && content) {
+                content.classList.replace('scale-100', 'scale-95');
+                setTimeout(() => modal.classList.add('hidden'), 200);
+            }
+        }
+
+        function addInjury(type) {
+            appState.injuries.push({ id: Date.now(), part: currentPart, type });
+            
+            // Add class to BOTH body maps
+            const formattedPart = currentPart.replace(/[\s/]+/g, '-');
+            document.querySelectorAll('.bmap-' + formattedPart).forEach(el => el.classList.add('injured'));
+            
+            renderInjuries();
+            closeModal();
+            triggerSave();
+        }
+
+        function removeInjury(id, partName) {
+            appState.injuries = appState.injuries.filter(i => i.id !== id);
+            
+            if(!appState.injuries.some(i => i.part === partName)) {
+                const formattedPart = partName.replace(/[\s/]+/g, '-');
+                document.querySelectorAll('.bmap-' + formattedPart).forEach(el => el.classList.remove('injured'));
+            }
+            renderInjuries();
+            triggerSave();
+        }
+
+        function renderInjuries() {
+            const container1 = document.getElementById('injury-tags-container-1');
+            const container2 = document.getElementById('injury-tags-container-2');
+            const dataInput = document.getElementById('in-injuries-data');
+            
+            if(appState.injuries.length === 0) {
+                const emptyHTML = '<div class="text-sm text-slate-400 italic">No injuries recorded. Tap the body map.</div>';
+                if(container1) container1.innerHTML = emptyHTML;
+                if(container2) container2.innerHTML = emptyHTML;
+                if(dataInput) dataInput.value = '';
+                return;
+            }
+            
+            let html = '';
+            let textData = [];
+            appState.injuries.forEach(inj => {
+                textData.push(`${inj.part}: ${inj.type}`);
+                html += `
+                    <div class="flex justify-between items-center bg-red-50 border border-red-200 p-2 rounded-lg mb-1">
+                        <span class="text-sm font-bold text-red-800">${inj.part} <span class="font-normal text-red-600">- ${inj.type}</span></span>
+                        <button onclick="removeInjury(${inj.id}, '${inj.part}')" aria-label="Remove ${inj.part} injury" class="text-red-400 hover:text-red-700"><i class="fa-solid fa-xmark"></i></button>
+                    </div>`;
+            });
+            
+            if(container1) container1.innerHTML = html;
+            if(container2) container2.innerHTML = html;
+            if(dataInput) dataInput.value = textData.join(' | ');
+        }
+
+        // 6. Data Persistence & Undo Logic
+        function backupState() {
+            const currentData = localStorage.getItem(STORAGE_KEY);
+            if (currentData) {
+                sessionStorage.setItem(BACKUP_KEY, currentData);
+            } else {
+                sessionStorage.setItem(BACKUP_KEY, 'EMPTY');
+            }
+        }
+
+        function undoAction() {
+            const backup = sessionStorage.getItem(BACKUP_KEY);
+            if (backup) {
+                if (backup === 'EMPTY') {
+                    localStorage.removeItem(STORAGE_KEY);
+                } else {
+                    localStorage.setItem(STORAGE_KEY, backup);
+                }
+                sessionStorage.removeItem(BACKUP_KEY);
+                location.reload();
+            }
+        }
+
+        function showUndo() {
+            const btn = document.getElementById('btn-undo');
+            if (btn) {
+                if (sessionStorage.getItem(BACKUP_KEY)) {
+                    btn.classList.remove('hidden');
+                } else {
+                    btn.classList.add('hidden');
+                }
+            }
+        }
+
+        function clearData() {
+            if(confirm("Clear all handover data?\n\n(You can undo this action immediately after if it was a mistake).")) {
+                backupState();
+                localStorage.removeItem(STORAGE_KEY);
+                location.reload();
+            }
+        }
+
+        // NEW: Load Sample TBI Case
+        function loadSampleCase(silent) {
+            if(silent || confirm("Loading a sample case will overwrite your current data.\n\nDo you want to proceed?")) {
+                backupState();
+                
+                // Pre-populated Sample Data for Severe TBI
+                const sampleData = {
+                    appState: {
+                        injuries: [
+                            { id: 1, part: "Head", type: "Suspected Fracture" },
+                            { id: 2, part: "Head", type: "Laceration" },
+                            { id: 3, part: "Right Arm", type: "Abrasion / Bruise" }
+                        ],
+                        bgToggles: [],
+                        vitalsLog: [
+                            { id: 101, time: "12:50", hr: "120", sys: "160", dia: "90", spo2: "94", etco2: "5.5", gcs: "6", temp: "36.5" },
+                            { id: 102, time: "13:10", hr: "110", sys: "155", dia: "85", spo2: "96", etco2: "5.0", gcs: "4", temp: "36.5" },
+                            { id: 103, time: "13:30", hr: "95", sys: "140", dia: "80", spo2: "99", etco2: "4.6", gcs: "3T", temp: "36.2" },
+                            { id: 104, time: "13:50", hr: "85", sys: "130", dia: "75", spo2: "100", etco2: "4.5", gcs: "3T", temp: "36.0" }
+                        ]
+                    },
+                    inputs: {
+                        "in-age": "28",
+                        "in-sex": "Male",
+                        "in-weight": "85",
+                        "cc-weight": "85",
+                        "cc-height": "180",
+                        "in-ref-loc": "Scene - Construction Site",
+                        "in-dest-loc": "Major Trauma Centre",
+                        "in-priority": "Time Critical (P1)",
+                        "in-mech": "Blunt",
+                        "in-time-onset": "12:45",
+                        "in-mech-detail": "Fall 6m from scaffolding onto concrete",
+                        "in-diagnosis": "Severe TBI, R fixed blown pupil",
+                        "in-signs-hr": "85",
+                        "in-signs-sys": "130",
+                        "in-signs-dia": "75",
+                        "in-signs-spo2": "100",
+                        "in-signs-rr": "14",
+                        "in-tx-data": "IV Access, Sedation, Intubated",
+                        "in-allergy-cat": "NKDA",
+                        "in-other-data": "NOK Present",
+                        "ps-c-haem-ass": "None",
+                        "ps-a-ass": "Complete Obstruction",
+                        "ps-a": "Intubated",
+                        "ps-b-status": "Decreased",
+                        "ps-b-int-data": "O2 Therapy",
+                        "ps-c-shock": "Normotensive",
+                        "ps-c-pulse": "Regular",
+                        "ps-c-crt": "<2s",
+                        "ps-pupil-l-size": "3",
+                        "ps-pupil-l-react": "+",
+                        "ps-pupil-r-size": "7",
+                        "ps-pupil-r-react": "-",
+                        "cc-pupil-l-size": "3",
+                        "cc-pupil-l-react": "+",
+                        "cc-pupil-r-size": "7",
+                        "cc-pupil-r-react": "-",
+                        "ps-d-glu": "6.8",
+                        "cc-lab-glu": "6.8",
+                        "gcs-e": "1",
+                        "gcs-v": "1T",
+                        "gcs-m": "1",
+                        "cc-gcs-e": "1",
+                        "cc-gcs-v": "1T",
+                        "cc-gcs-m": "1",
+                        "ps-d-int-data": "Posture 30°, Hypertonic Saline",
+                        "ps-e-temp": "36.0",
+                        "ps-e-int-data": "Blankets",
+                        "cc-aw-type": "ETT (Oral)",
+                        "cc-aw-size": "8.0",
+                        "cc-aw-depth": "24",
+                        "cc-v-mode": "PRVC / APVcmv",
+                        "cc-v-fio2": "40",
+                        "cc-v-peep": "5",
+                        "cc-v-vt": "550",
+                        "cc-v-rr": "14",
+                        "cc-abg-ph": "7.35",
+                        "cc-abg-pco2": "40",
+                        "cc-abg-po2": "120",
+                        "cc-abg-lactate": "1.2",
+                        "cc-lab-hb": "135",
+                        "cc-cv-rhythm": "Sinus Rhythm",
+                        "cc-cv-map": "93",
+                        "cc-acc-type-1": "PIVC",
+                        "cc-acc-loc-1": "L ACF 18G",
+                        "cc-acc-type-2": "PIVC",
+                        "cc-acc-loc-2": "R Hand 16G",
+                        "cc-neuro-rass": "-5",
+                        "cc-inf-prop": "150",
+                        "cc-inf-fent": "100",
+                        "cc-inf-roc": "50",
+                        "cc-other-info": "TBI protocol initiated. Hyperosmolar therapy given en route. Handing over directly to neurosurgery/ICU."
+                    }
+                };
+                
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(sampleData));
+                location.reload();
+            }
+        }
+
+        function setupSyncTriggers() {
+            const inputs = document.querySelectorAll('.trigger-sync');
+            inputs.forEach(el => {
+                el.addEventListener('input', triggerSave);
+                el.addEventListener('change', triggerSave);
+            });
+        }
+
+        function triggerSave() {
+            try {
+                updateDashboard();
+                
+                // If viewing dashboard, auto-update chart
+                const tabDash = document.getElementById('tab-dashboard');
+                if (tabDash && tabDash.classList.contains('active')) {
+                    renderVitalsChart();
+                }
+
+                const data = { appState: appState, inputs: {} };
+                document.querySelectorAll('.trigger-sync').forEach(el => {
+                    if (el.id) {
+                        data.inputs[el.id] = el.type === 'checkbox' ? el.checked : el.value;
+                    }
+                });
+                
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+                
+                const ind = document.getElementById('sync-status');
+                if (ind) {
+                    ind.classList.replace('text-green-300', 'text-white');
+                    setTimeout(() => ind.classList.replace('text-white', 'text-green-300'), 300);
+                }
+            } catch (error) {
+                console.warn("Save failed, possibly due to quota limits or private browsing mode.", error);
+            }
+        }
+
+        function loadState() {
+            const saved = localStorage.getItem(STORAGE_KEY);
+            if(!saved) return;
+            try {
+                const data = JSON.parse(saved);
+                appState = data.appState || { injuries: [], bgToggles: [], vitalsLog: [] };
+                
+                for(const [id, val] of Object.entries(data.inputs)) {
+                    const el = document.getElementById(id);
+                    if(el) {
+                        if(el.type === 'checkbox') el.checked = val;
+                        else el.value = val;
+                    }
+                }
+
+                document.querySelectorAll('input[type="hidden"]').forEach(hidden => {
+                    if(!hidden.value || hidden.id === 'vitals-log-data') return;
+                    const val = hidden.value;
+                    const groupContainer = hidden.parentElement;
+                    if(groupContainer && groupContainer.querySelector('.touch-btn')) {
+                        const matchingBtn = Array.from(groupContainer.querySelectorAll('.touch-btn')).find(b => b.innerText === val || (b.getAttribute('onclick') && b.getAttribute('onclick').includes(`'${val}'`)));
+                        if(matchingBtn) {
+                            groupContainer.querySelectorAll('.touch-btn').forEach(b => b.classList.remove('active'));
+                            matchingBtn.classList.add('active');
+                        }
+                    }
+                });
+
+                const multiToggleIds = ['in-bg-data', 'in-med-data', 'in-other-data', 'in-tx-data', 'ps-b-int-data', 'ps-e-int-data', 'ps-c-haem', 'ps-c-pressors-data'];
+                multiToggleIds.forEach(id => {
+                    const dataEl = document.getElementById(id);
+                    if(dataEl && dataEl.value) {
+                        const actives = dataEl.value.split(', ');
+                        const container = dataEl.parentElement.querySelector('.flex.flex-wrap');
+                        if (container) {
+                            container.querySelectorAll('.touch-btn').forEach(btn => {
+                                if(actives.includes(btn.innerText)) btn.classList.add('active');
+                            });
+                        }
+                    }
+                });
+
+                appState.injuries.forEach(i => {
+                    const formattedPart = i.part.replace(/[\s/]+/g, '-');
+                    document.querySelectorAll('.bmap-' + formattedPart).forEach(el => el.classList.add('injured'));
+                });
+                renderInjuries();
+                
+                // Ensure weights are perfectly synced on load
+                const inWt = document.getElementById('in-weight');
+                const ccWt = document.getElementById('cc-weight');
+                if (inWt && ccWt) ccWt.value = inWt.value;
+
+            } catch(e) { console.error("Error loading state", e); }
+        }
+
+        // 7. Dashboard Synthesis (Robust Data Getter)
+        function updateDashboard() {
+            const getV = (id) => { const el = document.getElementById(id); return (el && el.value !== '') ? el.value : '--'; };
+            const getVNum = (id) => { const el = document.getElementById(id); return (el && el.value !== '') ? el.value : '--'; };
+            
+            // Tab 1 & 2 mapping
+            if(document.getElementById('out-age')) document.getElementById('out-age').innerText = getV('in-age');
+            if(document.getElementById('out-sex')) document.getElementById('out-sex').innerText = getV('in-sex');
+            if(document.getElementById('out-wt')) document.getElementById('out-wt').innerText = getV('in-weight');
+            
+            const refLoc = getV('in-ref-loc');
+            const destLoc = getV('in-dest-loc');
+            const priority = getV('in-priority');
+            if(document.getElementById('out-logistics')) document.getElementById('out-logistics').innerHTML = `From: <b class="text-white">${refLoc}</b> &rarr; To: <b class="text-white">${destLoc}</b> <span class="ml-2 px-2 py-0.5 bg-slate-700 text-slate-300 rounded text-xs font-bold">${priority}</span>`;
+
+            const ht = getV('cc-height');
+            if(document.getElementById('out-ht')) document.getElementById('out-ht').innerText = (ht !== '--') ? `(${ht} cm)` : '';
+            
+            let alg = getV('in-allergy-cat');
+            if(alg === 'Other' || alg === 'Penicillin') {
+                const det = getV('in-allergy-detail');
+                if (det !== '--') alg += ` (${det})`;
+            }
+            if(document.getElementById('out-alg')) document.getElementById('out-alg').innerText = alg;
+
+            if(document.getElementById('out-diag')) document.getElementById('out-diag').innerText = getV('in-diagnosis');
+
+            let mechStr = `${getV('in-mech')} - ${getV('in-mech-detail') !== '--' ? getV('in-mech-detail') : ''}`;
+            const timeOnset = getV('in-time-onset');
+            if (timeOnset !== '--') mechStr += ` (Onset: ${timeOnset})`;
+            if(document.getElementById('out-mech')) document.getElementById('out-mech').innerText = mechStr;
+            
+            const injContainer = document.getElementById('out-injuries');
+            if(injContainer) {
+                if(appState.injuries.length === 0) injContainer.innerHTML = '<span class="text-slate-500">None recorded</span>';
+                else {
+                    injContainer.innerHTML = appState.injuries.map(i => 
+                        `<span class="bg-red-900/50 text-red-200 px-2 py-0.5 rounded text-xs border border-red-800">${i.part}: ${i.type}</span>`
+                    ).join('');
+                }
+            }
+
+            // AMBO Background
+            let bg = getV('in-bg-data');
+            const bgDet = getV('in-bg-detail');
+            if(bgDet !== '--') bg += (bg !== '--' ? ', ' : '') + bgDet;
+            if(document.getElementById('out-bg')) document.getElementById('out-bg').innerText = bg !== '--' ? bg : 'None recorded';
+
+            let meds = getV('in-med-data');
+            const medsDet = getV('in-med-detail');
+            if(medsDet !== '--') meds += (meds !== '--' ? ', ' : '') + medsDet;
+            if(document.getElementById('out-meds')) document.getElementById('out-meds').innerText = meds !== '--' ? meds : 'None recorded';
+
+            let other = getV('in-other-data');
+            const otherDet = getV('in-other-detail');
+            if(otherDet !== '--') other += (other !== '--' ? ', ' : '') + otherDet;
+            if(document.getElementById('out-other')) document.getElementById('out-other').innerText = other !== '--' ? other : 'None';
+
+            // Primary Survey mapped correctly
+            if(document.getElementById('out-c-haem')) document.getElementById('out-c-haem').innerText = getV('ps-c-haem-ass');
+            if(document.getElementById('out-aw')) document.getElementById('out-aw').innerText = getV('ps-a-ass');
+            
+            let breath = getV('ps-b-status');
+            const bInt = getV('ps-b-int-data');
+            if (bInt !== '--') breath += ` (${bInt})`;
+            if(document.getElementById('out-breath')) document.getElementById('out-breath').innerText = breath;
+
+            let circ = getV('ps-c-shock');
+            let pulseCrt = [];
+            const pPulse = getV('ps-c-pulse');
+            if(pPulse !== '--') pulseCrt.push(pPulse);
+            const pCrt = getV('ps-c-crt');
+            if(pCrt !== '--') pulseCrt.push(pCrt);
+            if(pulseCrt.length > 0) circ += ` | ${pulseCrt.join(' | ')}`;
+            if(document.getElementById('out-circ')) document.getElementById('out-circ').innerText = circ;
+            
+            const e = getVNum('gcs-e'), v = getVNum('gcs-v'), m = getVNum('gcs-m');
+            if(document.getElementById('out-gcs')) document.getElementById('out-gcs').innerText = (e!=='--' && v!=='--' && m!=='--') ? `${parseInt(e)+parseInt(v)+parseInt(m)}${v==='1T'?'T':''} (E${e} V${v} M${m})` : '--';
+
+            let temp = getVNum('ps-e-temp') !== '--' ? getVNum('ps-e-temp') + '°C' : '--';
+            const tempInt = getV('ps-e-int-data');
+            if (tempInt !== '--') temp += ` (${tempInt})`;
+            if(document.getElementById('out-temp')) document.getElementById('out-temp').innerText = temp;
+
+            let tx = getV('in-tx-data');
+            const txDet = getV('in-tx-detail');
+            if(txDet !== '--') tx += (tx !== '--' ? ', ' : '') + txDet;
+            
+            const pressors = getV('ps-c-pressors-data');
+            const pressorsDet = getV('ps-c-pressors-detail');
+            let pressorStr = pressors;
+            if(pressorsDet !== '--') pressorStr += (pressorStr !== '--' ? ', ' : '') + pressorsDet;
+            if(pressorStr !== '--') tx += (tx !== '--' ? ' | ' : '') + 'Pressors: ' + pressorStr;
+
+            if(document.getElementById('out-tx')) document.getElementById('out-tx').innerText = tx !== '--' ? tx : 'None recorded';
+
+            // Dense Critical Care Mapping
+            const awType = getV('cc-aw-type');
+            const awSize = getVNum('cc-aw-size');
+            const awDepth = getVNum('cc-aw-depth');
+            let awString = awType !== '--' ? awType : 'Native Airway';
+            if (awSize !== '--') awString += ` Size ${awSize}`;
+            if (awDepth !== '--') awString += ` @ ${awDepth}cm`;
+            if(document.getElementById('db-aw-det')) document.getElementById('db-aw-det').innerText = awString;
+
+            const vMode = getV('cc-v-mode');
+            if (vMode !== '--') {
+                if(document.getElementById('db-vent-mode')) document.getElementById('db-vent-mode').innerText = vMode;
+                if(document.getElementById('db-vent-fio2')) document.getElementById('db-vent-fio2').innerText = getVNum('cc-v-fio2');
+                if(document.getElementById('db-vent-peep')) document.getElementById('db-vent-peep').innerText = getVNum('cc-v-peep');
+                if(document.getElementById('db-vent-vt')) document.getElementById('db-vent-vt').innerText = getVNum('cc-v-vt');
+                if(document.getElementById('db-vent-rr')) document.getElementById('db-vent-rr').innerText = getVNum('cc-v-rr');
+                if(document.getElementById('db-vent-pip')) document.getElementById('db-vent-pip').innerText = getVNum('cc-v-pip');
+            } else {
+                if(document.getElementById('db-vent-mode')) document.getElementById('db-vent-mode').innerText = 'Not Ventilated';
+            }
+
+            if(document.getElementById('db-abg-ph')) document.getElementById('db-abg-ph').innerText = getVNum('cc-abg-ph');
+            if(document.getElementById('db-abg-pco2')) document.getElementById('db-abg-pco2').innerText = getVNum('cc-abg-pco2');
+            if(document.getElementById('db-abg-po2')) document.getElementById('db-abg-po2').innerText = getVNum('cc-abg-po2');
+            if(document.getElementById('db-abg-lac')) document.getElementById('db-abg-lac').innerText = getVNum('cc-abg-lactate');
+            if(document.getElementById('db-abg-be')) document.getElementById('db-abg-be').innerText = getVNum('cc-abg-be');
+            if(document.getElementById('db-abg-hco3')) document.getElementById('db-abg-hco3').innerText = getVNum('cc-abg-hco3');
+
+            let labStr = `Plt ${getVNum('cc-lab-plt')} | Bili ${getVNum('cc-lab-bili')} | Cr ${getVNum('cc-lab-cr')} | Glu ${getVNum('cc-lab-glu')} | K+ ${getVNum('cc-lab-k')} | Hb ${getVNum('cc-lab-hb')}`;
+            if(document.getElementById('out-cc-labs')) document.getElementById('out-cc-labs').innerText = labStr;
+
+            if(document.getElementById('db-cvs-rhythm')) document.getElementById('db-cvs-rhythm').innerText = getV('cc-cv-rhythm');
+            if(document.getElementById('db-cvs-map')) document.getElementById('db-cvs-map').innerText = getVNum('cc-cv-map');
+
+            let lines = [];
+            for (let i = 1; i <= 4; i++) {
+                let t = getV('cc-acc-type-' + i);
+                let l = getV('cc-acc-loc-' + i);
+                if (t !== '--' || (l !== '--')) {
+                    let entry = [];
+                    if (t !== '--') entry.push(t);
+                    if (l !== '--') entry.push(l);
+                    lines.push(`<div class="text-white">${entry.join(' ')}</div>`);
+                }
+            }
+            if(document.getElementById('db-access-list')) {
+                document.getElementById('db-access-list').innerHTML = lines.length ? lines.join('') : '<div class="text-slate-500 italic">None specified</div>';
+            }
+
+            // RASS and Pupils formatting
+            if(document.getElementById('db-neuro-rass')) document.getElementById('db-neuro-rass').innerText = getV('cc-neuro-rass');
+            if(document.getElementById('db-neuro-gcs')) document.getElementById('db-neuro-gcs').innerText = (e!=='--' && v!=='--' && m!=='--') ? `${parseInt(e)+parseInt(v)+parseInt(m)}${v==='1T'?'T':''}` : '--';
+
+            const plSize = getVNum('cc-pupil-l-size');
+            const plReact = getV('cc-pupil-l-react');
+            const prSize = getVNum('cc-pupil-r-size');
+            const prReact = getV('cc-pupil-r-react');
+            
+            let pupilsStr = '--';
+            if (plSize !== '--' || plReact !== '--' || prSize !== '--' || prReact !== '--') {
+                pupilsStr = `L: ${plSize!=='--'?plSize:''}${plReact!=="--" ? plReact : ""} | R: ${prSize!=='--'?prSize:''}${prReact!=="--" ? prReact : ""}`;
+            }
+            if(document.getElementById('db-neuro-pupils')) document.getElementById('db-neuro-pupils').innerText = pupilsStr;
+
+            // Formatting Infusions Arrays
+            let pressorList = [];
+            let sedList = [];
+            
+            const checkInf = (id, name, unit, list, colour) => {
+                const valStr = getVNum(id);
+                if (valStr !== '--') {
+                    const val = parseFloat(valStr);
+                    if (!isNaN(val) && val > 0) list.push(`<div class="${colour} font-bold">${name}: <span class="text-white font-normal">${val} ${unit}</span></div>`);
+                }
+            };
+
+            checkInf('cc-inf-norad', 'Norad', 'mcg/min', pressorList, 'text-pink-400');
+            checkInf('cc-inf-adren', 'Adren', 'mcg/min', pressorList, 'text-pink-400');
+            checkInf('cc-inf-vaso', 'Vasopressin', 'U/hr', pressorList, 'text-pink-400');
+            
+            checkInf('cc-inf-prop', 'Propofol', 'mg/hr', sedList, 'text-purple-300');
+            checkInf('cc-inf-fent', 'Fentanyl', 'mcg/hr', sedList, 'text-purple-300');
+            checkInf('cc-inf-midaz', 'Midazolam', 'mg/hr', sedList, 'text-purple-300');
+            checkInf('cc-inf-ket', 'Ketamine', 'mg/hr', sedList, 'text-purple-300');
+            checkInf('cc-inf-remi', 'Remifentanil', 'mcg/kg/min', sedList, 'text-purple-300');
+            checkInf('cc-inf-dex', 'Dexmedetomidine', 'mcg/hr', sedList, 'text-purple-300');
+            checkInf('cc-inf-roc', 'Rocuronium', 'mg/hr', sedList, 'text-red-400');
+            
+            const otherSedName = getV('cc-inf-sed-other-name');
+            const otherSedDose = getV('cc-inf-sed-other-dose');
+            if (otherSedName !== '--' && otherSedDose !== '--') {
+                sedList.push(`<div class="text-purple-300 font-bold">${otherSedName}: <span class="text-white font-normal">${otherSedDose}</span></div>`);
+            }
+            
+            const cvOtherName = getV('cc-inf-other-name');
+            const cvOtherDose = getV('cc-inf-other-dose');
+            if (cvOtherName !== '--' && cvOtherDose !== '--') {
+                pressorList.push(`<div class="text-pink-400 font-bold">${cvOtherName}: <span class="text-white font-normal">${cvOtherDose}</span></div>`);
+            }
+            
+            if(document.getElementById('db-pressors-list')) {
+                document.getElementById('db-pressors-list').innerHTML = pressorList.length > 0 ? pressorList.join('') : '<span class="text-slate-500 italic">None Active</span>';
+            }
+            if(document.getElementById('db-sedation-list')) {
+                document.getElementById('db-sedation-list').innerHTML = sedList.length > 0 ? sedList.join('') : '<span class="text-slate-500 italic">None Active</span>';
+            }
+
+            if(document.getElementById('db-fluids-prbc')) document.getElementById('db-fluids-prbc').innerText = getVNum('mtp-prbc')!=='--'?getVNum('mtp-prbc'):'0';
+            if(document.getElementById('db-fluids-ffp')) document.getElementById('db-fluids-ffp').innerText = getVNum('mtp-ffp')!=='--'?getVNum('mtp-ffp'):'0';
+            if(document.getElementById('db-fluids-crys')) document.getElementById('db-fluids-crys').innerText = getVNum('mtp-crys')!=='--'?getVNum('mtp-crys'):'0';
+
+            let tubes = [];
+            if(getV('cc-tube-ng') !== '--') tubes.push(`<div class="text-white">NG/OG: <span class="text-slate-300 font-normal">${getV('cc-tube-ng')}</span></div>`);
+            if(getV('cc-tube-idc') !== '--') tubes.push(`<div class="text-white">IDC: <span class="text-slate-300 font-normal">${getV('cc-tube-idc')}</span></div>`);
+            if(getV('cc-tube-drains') !== '--') tubes.push(`<div class="text-white">Drains: <span class="text-slate-300 font-normal">${getV('cc-tube-drains')}</span></div>`);
+            if(document.getElementById('db-tubes-list')) document.getElementById('db-tubes-list').innerHTML = tubes.length ? tubes.join('') : '<div class="text-slate-500 italic">None specified</div>';
+
+            const ccOther = getV('cc-other-info');
+            if(document.getElementById('db-notes')) document.getElementById('db-notes').innerText = (ccOther !== '--') ? ccOther : 'No additional notes.';
+
+            // Auto-calculate SOFA
+            const sofaScore = calculateSOFA();
+            const sofaBadge = document.getElementById('sofa-badge');
+            if(sofaBadge) {
+                sofaBadge.innerText = `SOFA: ${sofaScore}`;
+                if (sofaScore >= 10) sofaBadge.className = "bg-red-900 text-red-200 border border-red-700 px-2 py-0.5 rounded shadow font-bold";
+                else if (sofaScore >= 5) sofaBadge.className = "bg-yellow-900 text-yellow-200 border border-yellow-700 px-2 py-0.5 rounded shadow font-bold";
+                else sofaBadge.className = "bg-green-900 text-green-200 border border-green-700 px-2 py-0.5 rounded shadow";
+            }
+        }
+
+        /* =====================================================================
+           CritKit — branding, demo mode, print & PDF export
+           ===================================================================== */
+        function applyBranding() {
+            try {
+                document.title = CONFIG.appName + ' — Clinical Handover';
+                const n = document.getElementById('brand-name'); if (n) n.textContent = CONFIG.appName;
+                const b = document.getElementById('brand-badge'); if (b) b.textContent = CONFIG.badge;
+                const d = document.getElementById('app-disclaimer'); if (d) d.textContent = CONFIG.disclaimer;
+                if (CONFIG.version) document.documentElement.dataset.appVersion = CONFIG.version;
+            } catch (e) {}
+        }
+
+        // ---- Accessibility: give every control an accessible name ------------
+        function applyA11yLabels(root) {
+            root = root || document;
+            root.querySelectorAll('select, input:not([type="hidden"]), textarea').forEach(function (el) {
+                if (el.getAttribute('aria-label')) return;
+                if (el.id && root.querySelector('label[for="' + el.id + '"]')) return;
+                if (el.type === 'checkbox' || el.type === 'radio') return; // named by their own wrapping label
+                var txt = '';
+                var prev = el.previousElementSibling;
+                if (prev && prev.tagName === 'LABEL') txt = prev.textContent;
+                if (!txt) txt = el.getAttribute('placeholder') || '';      // a field's own placeholder beats a shared group heading
+                if (!txt) {                                                // a group heading is a valid name only when it labels ONE control
+                    var g = el.closest('.input-group');
+                    if (g && g.querySelectorAll('input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), select, textarea').length === 1) {
+                        var l = g.querySelector('label, .dense-label');
+                        if (l) txt = l.textContent;
+                    }
+                }
+                if (!txt && el.tagName === 'SELECT' && el.options.length) txt = el.options[0].textContent; // unlabelled select
+                if (!txt) { var gg = el.closest('.input-group'); var ll = gg && gg.querySelector('label, .dense-label'); if (ll) txt = ll.textContent; } // guarantee a name
+                txt = (txt || '').replace(/\s+/g, ' ').replace(/[.…]+$/, '').trim();
+                if (txt) el.setAttribute('aria-label', txt);
+            });
+            root.querySelectorAll('button:not([aria-label])').forEach(function (b) {
+                if (b.textContent.trim()) return;
+                var t = b.getAttribute('title');
+                if (t) b.setAttribute('aria-label', t);
+            });
+        }
+
+        // ---- Demo mode -------------------------------------------------------
+        function enterDemoMode() {
+            sessionStorage.setItem(CONFIG.demoFlag, '1');
+            loadSampleCase(true); // silent: write sample data + reload
+        }
+        function exitDemoMode() {
+            sessionStorage.removeItem(CONFIG.demoFlag);
+            const b = document.getElementById('demo-banner');
+            if (b) b.classList.add('hidden');
+        }
+        function checkDemoParam() {
+            const wantsDemo = new URLSearchParams(location.search).get('demo') === '1';
+            if (sessionStorage.getItem(CONFIG.demoFlag) === '1') {
+                const b = document.getElementById('demo-banner');
+                if (b) b.classList.remove('hidden');
+                return;
+            }
+            if (wantsDemo) enterDemoMode();
+        }
+
+        // ---- Toast -----------------------------------------------------------
+        function ckToast(msg) {
+            let t = document.getElementById('ck-toast');
+            if (!t) {
+                t = document.createElement('div');
+                t.id = 'ck-toast';
+                t.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#0f172a;color:#fff;padding:10px 16px;border-radius:8px;font-size:13px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.3);z-index:9999;max-width:90%;text-align:center;';
+                document.body.appendChild(t);
+            }
+            t.textContent = msg;
+            t.style.opacity = '1';
+            clearTimeout(t._timer);
+            t._timer = setTimeout(() => { t.style.transition = 'opacity .4s'; t.style.opacity = '0'; }, 3800);
+        }
+
+        // ---- Build the printable / PDF handover summary ----------------------
+        function buildSummaryHTML() {
+            updateDashboard(); // make sure synthesized fields are current
+            const t = (id) => { const el = document.getElementById(id); const v = el ? (el.innerText || '').trim() : ''; return v && v !== '--' ? v : '—'; };
+            const row = (k, v) => `<div class="ck-row"><span class="ck-k">${k}</span><span class="ck-v">${v}</span></div>`;
+            const stamp = new Date().toLocaleString();
+            const ht = (document.getElementById('out-ht')?.innerText || '').trim();
+
+            const injuries = (appState.injuries && appState.injuries.length)
+                ? appState.injuries.map(i => `${i.part}: ${i.type}`).join(' · ') : '—';
+
+            // Vitals table
+            let vitals = '<div style="color:#64748b;font-style:italic;">No timepoints recorded.</div>';
+            if (appState.vitalsLog && appState.vitalsLog.length) {
+                const rows = appState.vitalsLog.map(v => `<tr>
+                    <td>${v.time || ''}</td><td>${v.hr || ''}</td>
+                    <td>${(v.sys || '') + (v.dia ? '/' + v.dia : '')}</td>
+                    <td>${v.spo2 || ''}</td><td>${v.etco2 || ''}</td>
+                    <td>${v.gcs || ''}</td><td>${v.temp || ''}</td></tr>`).join('');
+                vitals = `<table class="ck-vitals"><thead><tr>
+                    <th>Time</th><th>HR</th><th>BP</th><th>SpO&#8322;</th><th>EtCO&#8322;</th><th>GCS</th><th>Temp</th>
+                    </tr></thead><tbody>${rows}</tbody></table>`;
+            }
+
+            return `<div class="ck-sheet">
+                <div class="ck-head">
+                    <div>
+                        <h1>${CONFIG.appName} &middot; Clinical Handover</h1>
+                        <div class="ck-sub">Generated ${stamp}</div>
+                    </div>
+                    <div style="text-align:right;">
+                        <div class="ck-badge">${t('sofa-badge')}</div>
+                        <div class="ck-sub" style="margin-top:4px;">${t('out-age')}yo ${t('out-sex')} &middot; ${t('out-wt')} kg ${ht}</div>
+                    </div>
+                </div>
+
+                <div class="ck-sec">
+                    <h2>Situation &amp; Logistics</h2>
+                    <div class="ck-grid">
+                        ${row('Route', t('out-logistics'))}
+                        ${row('Working Dx', t('out-diag'))}
+                        ${row('Mechanism / Onset', t('out-mech'))}
+                        ${row('Allergies', t('out-alg'))}
+                    </div>
+                    ${row('Injuries / Issues', injuries)}
+                </div>
+
+                <div class="ck-sec">
+                    <h2>Background (AMBO)</h2>
+                    <div class="ck-grid">
+                        ${row('History', t('out-bg'))}
+                        ${row('Medications', t('out-meds'))}
+                        ${row('Other', t('out-other'))}
+                        ${row('Prehospital Rx', t('out-tx'))}
+                    </div>
+                </div>
+
+                <div class="ck-sec">
+                    <h2>Primary Survey &lt;C&gt;ABCDE</h2>
+                    <div class="ck-grid">
+                        ${row('&lt;C&gt; Catastrophic', t('out-c-haem'))}
+                        ${row('A — Airway', t('out-aw'))}
+                        ${row('B — Breathing', t('out-breath'))}
+                        ${row('C — Circulation', t('out-circ'))}
+                        ${row('D — Disability', t('out-gcs'))}
+                        ${row('E — Exposure', t('out-temp'))}
+                    </div>
+                </div>
+
+                <div class="ck-sec">
+                    <h2>Critical Care Flowsheet</h2>
+                    <div class="ck-grid">
+                        ${row('Airway device', t('db-aw-det'))}
+                        ${row('Vent mode', t('db-vent-mode'))}
+                        ${row('FiO&#8322; / PEEP', t('db-vent-fio2') + ' / ' + t('db-vent-peep'))}
+                        ${row('Vt / RR / PIP', t('db-vent-vt') + ' / ' + t('db-vent-rr') + ' / ' + t('db-vent-pip'))}
+                        ${row('ABG pH / pCO&#8322;', t('db-abg-ph') + ' / ' + t('db-abg-pco2'))}
+                        ${row('pO&#8322; / Lactate', t('db-abg-po2') + ' / ' + t('db-abg-lac'))}
+                        ${row('Rhythm / Target MAP', t('db-cvs-rhythm') + ' / ' + t('db-cvs-map'))}
+                        ${row('Labs', 'Hb ' + t('db-lab-hb') + ' · Plt ' + t('db-lab-plt') + ' · Cr ' + t('db-lab-cr') + ' · Glu ' + t('db-lab-glu') + ' · K ' + t('db-lab-k'))}
+                        ${row('Vascular access', t('db-access-list'))}
+                        ${row('Vasoactives', t('db-pressors-list'))}
+                        ${row('Sedation / Paralysis', t('db-sedation-list'))}
+                        ${row('Neuro GCS/RASS/Pupils', t('db-neuro-gcs') + ' / ' + t('db-neuro-rass') + ' / ' + t('db-neuro-pupils'))}
+                        ${row('Transfusion PRBC/FFP/Crys', t('db-fluids-prbc') + ' / ' + t('db-fluids-ffp') + ' / ' + t('db-fluids-crys'))}
+                        ${row('Tubes &amp; drains', t('db-tubes-list'))}
+                    </div>
+                    ${row('Notes', t('db-notes'))}
+                </div>
+
+                <div class="ck-sec">
+                    <h2>Vitals Trend</h2>
+                    ${vitals}
+                </div>
+
+                <div class="ck-foot">${CONFIG.disclaimer}</div>
+            </div>`;
+        }
+
+        // ---- Print -----------------------------------------------------------
+        function printHandover() {
+            const host = document.getElementById('print-view');
+            if (host) host.innerHTML = buildSummaryHTML();
+            window.print();
+        }
+
+        // ---- Export to PDF (html2pdf; falls back to print when offline) ------
+        function exportToPDF() {
+            const diag = (document.getElementById('out-diag')?.innerText || 'case').trim();
+            const safe = (CONFIG.appName + '_Handover_' + diag).replace(/[^a-z0-9]+/gi, '_').replace(/^_+|_+$/g, '');
+            const fname = (safe || 'CritKit_Handover') + '.pdf';
+
+            if (typeof html2pdf === 'undefined') {
+                ckToast('PDF library unavailable offline — opening Print dialog (choose “Save as PDF”).');
+                printHandover();
+                return;
+            }
+            const holder = document.createElement('div');
+            holder.style.cssText = 'position:fixed;left:-10000px;top:0;width:900px;background:#fff;';
+            holder.innerHTML = buildSummaryHTML();
+            document.body.appendChild(holder);
+            ckToast('Generating PDF…');
+            html2pdf().set({
+                margin: [10, 10, 12, 10],
+                filename: fname,
+                image: { type: 'jpeg', quality: 0.98 },
+                html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
+                jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+                pagebreak: { mode: ['css', 'legacy'] }
+            }).from(holder.firstElementChild).save()
+              .then(() => holder.remove())
+              .catch(() => { holder.remove(); ckToast('PDF export failed — opening Print dialog instead.'); printHandover(); });
+        }
+
+    </script>
+</body>
+</html>
